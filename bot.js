@@ -53,6 +53,13 @@ const TP1_CLOSE_FRACTION = 0.5;          // TP1'de pozisyonun %50'si kapanır
 const MAX_MARGIN_UTILIZATION = 0.85;     // Açık marjinler kasanın en fazla %85'i
 const STARS = { 5: "🔥⭐⭐⭐⭐⭐", 4: "⭐⭐⭐⭐", 3: "⭐⭐⭐" };
 
+// Maliyet modeli (işlem hacmi üzerinden, her yön için). Rakamları isterseniz değiştirebilirsiniz.
+const TAKER_FEE_PER_SIDE = 0.0005;      // %0.05 taker komisyonu
+const SLIPPAGE_PER_SIDE = 0.0002;       // %0.02 kayma
+const ROUND_TRIP_COST = 2 * (TAKER_FEE_PER_SIDE + SLIPPAGE_PER_SIDE); // giriş + çıkış
+const STOP_EXTRA_SLIPPAGE = 0.0005;     // stop emirleri piyasa emri olduğu için ek kayma
+const SIGNAL_LOG_FILE = path.join(DATA_DIR, 'sinyal_log.json');
+
 // ==========================================
 // 2. ADAPTİF PROFİLLER VE SEÇİCİ SEPET
 // ==========================================
@@ -359,6 +366,7 @@ function saveWalletState() {
 
 function recordTradeEvent(type, symbol = '', dollarImpact = 0) {
     tradeHistory.push({ type, symbol, dollarImpact: parseFloat(Number(dollarImpact).toFixed(4)), time: Date.now() });
+    logTradeEvent(type, symbol, dollarImpact);
     compactHistory();
     saveWalletState();
 }
@@ -386,6 +394,58 @@ function getCommittedMargin() {
 }
 
 loadWalletState();
+
+// ==========================================
+// SİNYAL KAYDI (hangi filtre kazandırıyor ölçmek için)
+// ==========================================
+let signalLog = [];
+let signalLogTimer = null;
+const FINAL_EVENT_TYPES = new Set(['TP2', 'STOP', 'TRAIL_CLOSE', 'BREAKEVEN', 'MANUAL_WIN', 'MANUAL_LOSS', 'MANUAL_REST']);
+
+function loadSignalLog() {
+    try {
+        if (fs.existsSync(SIGNAL_LOG_FILE)) {
+            const arr = JSON.parse(fs.readFileSync(SIGNAL_LOG_FILE, 'utf8'));
+            if (Array.isArray(arr)) signalLog = arr;
+        }
+    } catch (e) {}
+}
+
+function flushSignalLog() {
+    try {
+        const tmp = SIGNAL_LOG_FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(signalLog), 'utf8');
+        fs.renameSync(tmp, SIGNAL_LOG_FILE);
+    } catch (e) {}
+}
+
+function saveSignalLogSoon() {
+    if (signalLogTimer) return;
+    signalLogTimer = setTimeout(() => { signalLogTimer = null; flushSignalLog(); }, 2000);
+}
+
+function logSignalOpen(rec) {
+    signalLog.push(rec);
+    if (signalLog.length > 1500) signalLog.splice(0, signalLog.length - 1500);
+    saveSignalLogSoon();
+}
+
+// Her kasa olayı, o coinin açık sinyal kaydına net dolar etkisiyle işlenir
+function logTradeEvent(type, symbol, impact) {
+    for (let i = signalLog.length - 1; i >= 0; i--) {
+        const r = signalLog[i];
+        if (r.sym === symbol && !r.closed) {
+            r.pnl = parseFloat(((r.pnl || 0) + (Number(impact) || 0)).toFixed(4));
+            if (!r.ev) r.ev = [];
+            r.ev.push(type);
+            if (FINAL_EVENT_TYPES.has(type)) { r.closed = true; r.result = type; r.closeT = Date.now(); }
+            saveSignalLogSoon();
+            return;
+        }
+    }
+}
+
+loadSignalLog();
 
 const TARGET_COINS = Object.keys(COIN_ASSIGNMENTS);
 const FUZZY_MAP = {
@@ -1317,10 +1377,10 @@ function settleOpenTrade(symbol, price) {
     if (t.tp1Hit) {
         // Pozisyonun yarısı TP1'de zaten kapandı; kalan yarının sonucu yazılır
         type = 'MANUAL_REST';
-        impact = t.margin * (pnlPct / 100) * t.leverage * (1 - TP1_CLOSE_FRACTION);
+        impact = t.margin * t.leverage * (1 - TP1_CLOSE_FRACTION) * ((pnlPct / 100) - ROUND_TRIP_COST);
     } else {
-        type = pnlPct >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS';
-        impact = t.margin * (pnlPct / 100) * t.leverage;
+        impact = t.margin * t.leverage * ((pnlPct / 100) - ROUND_TRIP_COST);
+        type = impact >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS';
     }
     activeTrades.delete(symbol);
     recordTradeEvent(type, symbol, impact);
@@ -1441,7 +1501,7 @@ async function sendWalletReport(replyToId = null) {
     const startStr = getTurkishDateTimeString(walletStartTime);
     const currentBal = calculateCurrentBalance();
     const committed = getCommittedMargin();
-    const msg = `💰 <b>KALICI BİLEŞİK KASA RAPORU</b>\n\n🗓️ <b>Başlangıç Tarihi:</b> ${startStr}\n💵 <b>İlk Başlangıç Bakiyesi:</b> $${customStartingBalance}\n💵 <b>Güncel Bileşik Bakiye:</b> <b>$${currentBal.toFixed(2)}</b>\n🔒 <b>Açık İşlemlerde Kilitli Marjin:</b> $${committed.toFixed(2)} (Üst sınır: %${MAX_MARGIN_UTILIZATION * 100})\n📈 <b>Yeni İşlem Marjinleri (Bileşik):</b>\n  • 3⭐ Standart (%5): <b>$${(currentBal * 0.05).toFixed(2)}</b>\n  • 4⭐ Güçlü (%7.5): <b>$${(currentBal * 0.075).toFixed(2)}</b>\n  • 5⭐ VIP (%10): <b>$${(currentBal * 0.10).toFixed(2)}</b>\n📂 <b>Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} (Tek Yön Limiti: ${maxSameSideTrades})\n☁️ <b>Bulut Senkronizasyon:</b> Aktif ✅\n\n${getStatsText()}`;
+    const msg = `💰 <b>KALICI BİLEŞİK KASA RAPORU</b>\n\n🗓️ <b>Başlangıç Tarihi:</b> ${startStr}\n💵 <b>İlk Başlangıç Bakiyesi:</b> $${customStartingBalance}\n💵 <b>Güncel Bileşik Bakiye:</b> <b>$${currentBal.toFixed(2)}</b>\n🔒 <b>Açık İşlemlerde Kilitli Marjin:</b> $${committed.toFixed(2)} (Üst sınır: %${MAX_MARGIN_UTILIZATION * 100})\n📈 <b>Yeni İşlem Marjinleri (Bileşik):</b>\n  • 3⭐ Standart (%5): <b>$${(currentBal * 0.05).toFixed(2)}</b>\n  • 4⭐ Güçlü (%7.5): <b>$${(currentBal * 0.075).toFixed(2)}</b>\n  • 5⭐ VIP (%10): <b>$${(currentBal * 0.10).toFixed(2)}</b>\n📂 <b>Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} (Tek Yön Limiti: ${maxSameSideTrades})\n☁️ <b>Bulut Senkronizasyon:</b> Aktif ✅\n💸 <b>Maliyet Modeli:</b> komisyon+kayma %${(ROUND_TRIP_COST * 100).toFixed(2)} (gidiş-dönüş, işlem hacmi üzerinden) | Stop ek kayma %${(STOP_EXTRA_SLIPPAGE * 100).toFixed(2)}\n📝 <b>Kayıtlı Sinyal:</b> ${signalLog.length}\n\n${getStatsText()}`;
     await sendTelegramMessage(msg, replyToId);
 }
 
@@ -1532,6 +1592,84 @@ async function scanExtremes(type, replyToId = null) {
     await sendTelegramMessage(text, replyToId);
 }
 
+function sendTelegramDocument(filename, content, caption, replyToId = null) {
+    return new Promise((resolve) => {
+        const boundary = '----scalppro' + Date.now();
+        const field = (n, v) => `--${boundary}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+        let head = field('chat_id', CHAT_ID);
+        if (caption) head += field('caption', caption);
+        if (replyToId) head += field('reply_to_message_id', replyToId);
+        head += `--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="${filename}"\r\nContent-Type: application/json\r\n\r\n`;
+        const body = Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from(content, 'utf8'), Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')]);
+        const req = https.request({
+            hostname: 'api.telegram.org', port: 443, path: `/bot${TELEGRAM_TOKEN}/sendDocument`, method: 'POST',
+            headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length },
+            timeout: 20000
+        }, (res) => { res.resume(); res.on('end', () => resolve(true)); });
+        req.on('timeout', () => { req.destroy(); resolve(false); });
+        req.on('error', () => resolve(false));
+        req.write(body);
+        req.end();
+    });
+}
+
+async function sendSignalLogFile(replyToId = null) {
+    if (signalLog.length === 0) {
+        return sendTelegramMessage(`📝 Kayıtlı sinyal yok. Yeni sinyaller geldikçe burada birikir.`, replyToId);
+    }
+    const closed = signalLog.filter(r => r.closed).length;
+    await sendTelegramDocument('sinyal_log.json', JSON.stringify(signalLog), `📝 Sinyal kaydı: ${signalLog.length} sinyal (${closed} sonuçlanmış)`, replyToId);
+}
+
+async function sendFilterReport(replyToId = null) {
+    const closed = signalLog.filter(r => r.closed);
+    if (closed.length < 1) {
+        return sendTelegramMessage(`🔬 <b>FİLTRE ANALİZİ</b>\n\nHenüz sonuçlanmış kayıtlı sinyal yok.\nKayıtlı: ${signalLog.length} | Açık: ${signalLog.filter(r => !r.closed).length}`, replyToId);
+    }
+    const cls = (r) => {
+        const ev = r.ev || [];
+        if (ev.includes('TP1') || ev.includes('MANUAL_WIN')) return 'W';
+        if (ev.includes('STOP') || ev.includes('MANUAL_LOSS')) return 'L';
+        return 'N';
+    };
+    const sum = (arr) => {
+        let w = 0, l = 0, pnl = 0;
+        for (const r of arr) {
+            const c = cls(r);
+            if (c === 'W') w++; else if (c === 'L') l++;
+            pnl += r.pnl || 0;
+        }
+        const dec = w + l;
+        return { n: arr.length, wr: dec ? (w / dec) * 100 : null, avg: arr.length ? pnl / arr.length : 0, pnl };
+    };
+    const fmt = (st) => st.n === 0 ? 'veri yok' : `${st.n} işlem | %${st.wr === null ? '-' : st.wr.toFixed(0)} win | ort ${st.avg >= 0 ? '+' : ''}$${st.avg.toFixed(2)}`;
+
+    const all = sum(closed);
+    let msg = `🔬 <b>FİLTRE ANALİZİ</b> <i>(maliyet dahil, net)</i>\n\n📊 <b>Genel:</b> ${fmt(all)}\n💵 <b>Toplam net:</b> ${all.pnl >= 0 ? '+' : ''}$${all.pnl.toFixed(2)}\n`;
+    if (closed.length < 30) msg += `\n⚠️ <i>Örnek az (${closed.length}/30). Sonuçlar henüz güvenilir değil, en az 30-50 işlem bekleyin.</i>\n`;
+
+    const flags = [
+        ['sweep', '🧲 Likidite Avı'], ['smc', '🏛️ SMC (OB/FVG)'], ['spike', '🔥 Hacim Patlaması'],
+        ['strong', '📐 Güçlü Trend'], ['chop', '⚠️ Yatay (ADX &lt;19)'], ['oi', '🐋 OI Girişi'],
+        ['rs', '💪 Rölatif Güç'], ['dom', '👑 Dominans Desteği'], ['fast', '⚡ Hızlı Mod']
+    ];
+    msg += `\n<b>Filtre bazında:</b>\n`;
+    for (const [k, label] of flags) {
+        msg += `${label}\n  Var: ${fmt(sum(closed.filter(r => r[k] === 1)))}\n  Yok: ${fmt(sum(closed.filter(r => r[k] !== 1)))}\n`;
+    }
+
+    msg += `\n<b>Kalite yıldızı:</b>\n`;
+    for (const tier of [3, 4, 5]) msg += `${STARS[tier]}: ${fmt(sum(closed.filter(r => r.tier === tier)))}\n`;
+
+    msg += `\n<b>Yön:</b>\n🟢 Long: ${fmt(sum(closed.filter(r => r.side === 'LONG')))}\n🔴 Short: ${fmt(sum(closed.filter(r => r.side === 'SHORT')))}\n`;
+
+    msg += `\n<b>Profil:</b>\n`;
+    for (const g of ['MAJOR', 'MEME', 'VOLATILE_ALT']) msg += `${g}: ${fmt(sum(closed.filter(r => r.grp === g)))}\n`;
+
+    msg += `\n💡 <i>Bir filtrede "Var" ile "Yok" arasında belirgin fark yoksa o filtre değer katmıyor demektir.</i>`;
+    await sendTelegramMessage(msg, replyToId);
+}
+
 async function handleSingleTelegramCommand(message) {
     const rawTxt = (message.text || "").trim();
     const normTxt = normalizeCommandText(rawTxt);
@@ -1542,6 +1680,8 @@ async function handleSingleTelegramCommand(message) {
     if (normTxt === 'dominans' || normTxt === '/dominans' || normTxt === 'dom' || normTxt === '/dom') return sendDominanceReport(msgId);
     if (normTxt === 'karantina' || normTxt === '/karantina') return sendQuarantineReport(msgId);
     if (normTxt === 'karne' || normTxt === '/karne') return sendCoinPerformanceReport(msgId);
+    if (normTxt === 'filtre' || normTxt === '/filtre') return sendFilterReport(msgId);
+    if (normTxt === 'log' || normTxt === '/log') return sendSignalLogFile(msgId);
     if (normTxt === 'dip' || normTxt === '/dip') return scanExtremes('DIP', msgId);
     if (normTxt === 'tepe' || normTxt === '/tepe') return scanExtremes('TEPE', msgId);
 
@@ -1604,7 +1744,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -1659,7 +1799,8 @@ async function checkActiveTrades(symbol, price, btc) {
     const cleanSymbol = symbol.replace('USDT', '');
     const nowTime = getTurkishTimeString();
     const pct = (p) => tradePnlPct(trade, p);
-    const dollars = (p, frac) => trade.margin * (p / 100) * trade.leverage * frac;
+    // Net etki = brüt kâr/zarar - komisyon/kayma (kapanan pozisyon payı kadar)
+    const dollars = (p, frac, isStop = false) => trade.margin * trade.leverage * frac * ((p / 100) - ROUND_TRIP_COST - (isStop ? STOP_EXTRA_SLIPPAGE : 0));
 
     const curPct = pct(price);
     const tp1Pct = pct(trade.tp1);
@@ -1730,10 +1871,10 @@ async function checkActiveTrades(symbol, price, btc) {
             const newBal = calculateCurrentBalance();
             await sendTelegramMessage(`🔒✅ <b>İZ SÜREN STOP (TP1 SEVİYESİNDE) KAPANDI | #${cleanSymbol}/USDT</b>\nKalan yarı TP1 seviyesinden kapandı (+$${dollarImpact.toFixed(2)}).\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
         } else if (trade.tp1Hit || trade.shockProtected) {
-            recordTradeEvent('BREAKEVEN', symbol, 0);
-            await sendTelegramMessage(`🛡️ <b>GİRİŞTEN KORUNARAK KAPANDI | #${cleanSymbol}/USDT</b> (0 Ek Zarar | Kasa: $${prevBal.toFixed(2)})\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+            recordTradeEvent('BREAKEVEN', symbol, dollars(0, trade.tp1Hit ? (1 - F) : 1, true));
+            await sendTelegramMessage(`🛡️ <b>GİRİŞTEN KORUNARAK KAPANDI | #${cleanSymbol}/USDT</b> (Sadece komisyon/kayma | Kasa: $${prevBal.toFixed(2)})\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
         } else {
-            const dollarImpact = dollars(slPct, 1);
+            const dollarImpact = dollars(slPct, 1, true);
             recordTradeEvent('STOP', symbol, dollarImpact);
             handleTradeResult(symbol, 'STOP');
             const newBal = calculateCurrentBalance();
@@ -1927,7 +2068,7 @@ async function scanMarket() {
             const margin = parseFloat(((liveWalletBalance * marginPct) / 100).toFixed(2));
             if (getCommittedMargin() + margin > liveWalletBalance * MAX_MARGIN_UTILIZATION) continue; // toplam marjin sınırı
 
-            const expectedTp1Dollar = (margin * (tp1Pct / 100) * leverage * TP1_CLOSE_FRACTION).toFixed(2);
+            const expectedTp1Dollar = (margin * leverage * TP1_CLOSE_FRACTION * ((tp1Pct / 100) - ROUND_TRIP_COST)).toFixed(2);
 
             activeTrades.set(symbol, {
                 side,
@@ -1948,6 +2089,22 @@ async function scanMarket() {
             });
             alertedCoins.set(symbol, Date.now());
             saveWalletState();
+
+            logSignalOpen({
+                id: `${symbol}_${Date.now()}`, t: Date.now(), sym: symbol, side, grp: prof.group,
+                tier: quality.qualityTier, score: quality.score,
+                entry: currentPrice, slPct: parseFloat(slPct.toFixed(2)), tp1Pct: parseFloat(tp1Pct.toFixed(2)), fast: isFastRiskFreeMode ? 1 : 0,
+                adx: adxData.adx, strong: adxData.isStrongTrend ? 1 : 0, chop: adxData.isChoppy ? 1 : 0,
+                vol: parseFloat(volData.ratio.toFixed(2)), spike: volData.isSpike ? 1 : 0,
+                smc: (smc.hasOB || smc.hasFVG) ? 1 : 0, ob: smc.hasOB ? 1 : 0, fvg: smc.hasFVG ? 1 : 0,
+                sweep: (isPotentialLong ? sweepData.bullSweep : sweepData.bearSweep) ? 1 : 0,
+                oi: oiData.isInflow ? 1 : 0, oiChg: parseFloat(oiData.changePct.toFixed(2)),
+                rs: rsStrong ? 1 : 0, rsDiff: parseFloat(rsDiff.toFixed(2)),
+                dom: ((isPotentialLong && domData.boostAltLongs) || (!isPotentialLong && domData.boostAltShorts)) ? 1 : 0, domReg: domData.regime,
+                ls: isPotentialLong ? lsSizeData.longPct : lsSizeData.shortPct, k: stoch15m.k,
+                fr: parseFloat(fundingData.ratePct.toFixed(4)), btc: btc.btcTrend, lev: leverage,
+                pnl: 0, ev: [], closed: false
+            });
 
             const modeBadge = isFastRiskFreeMode ? `⚡ Hızlı Risk-Free (${tp1Mult}R)` : `🚀 Trend Takip (${tp1Mult}R)`;
             const typeText = isPotentialLong ? "🟢 LONG" : "🔴 SHORT";
@@ -1978,6 +2135,7 @@ async function gracefulShutdown(sig) {
     console.log(`${sig} alındı, son yedek alınıyor...`);
     try {
         saveLocalFileOnly();
+        flushSignalLog();
         await Promise.race([syncStateToTelegramCloud(), sleep(6000)]);
     } catch (e) {}
     process.exit(0);
