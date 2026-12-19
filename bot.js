@@ -144,6 +144,7 @@ function handleTradeResult(symbol, resultType) {
 const WALLET_FILE = path.join(DATA_DIR, 'kasa_yedek.json');
 let lastUpdateId = 0;
 const alertedCoins = new Map();
+const lastEvalSlot = new Map();   // coin -> en son değerlendirilen 15 dk dilimi
 const activeTrades = new Map();
 let tradeHistory = [];                                   // Son işlem olayları (detaylı)
 let walletArchive = { imp: 0, w: 0, t2: 0, s: 0 };       // Eski olayların özeti (kasa + sayaçlar)
@@ -1934,6 +1935,7 @@ async function scanMarket() {
         let signalSentInThisCycle = false;
         let signalsInThisCycle = 0;
         let scannedCount = 0;
+        const slot = Math.floor(Date.now() / (15 * 60 * 1000)); // içinde bulunulan 15 dk dilimi
 
         for (const symbol of TARGET_COINS) {
             const prof = getCoinProfile(symbol);
@@ -1941,9 +1943,18 @@ async function scanMarket() {
             if (prof.quarantineUntil > Date.now()) continue;
             if (signalsInThisCycle >= 2) break;
 
-            const klines15m = await fetchUniversalKlines(symbol, "15", 55, true);
+            // Her coin her 15 dk diliminde bir kez, KAPANMIŞ mumlara göre değerlendirilir
+            if (lastEvalSlot.get(symbol) === slot) continue;
+
+            const klines15mRaw = await fetchUniversalKlines(symbol, "15", 56, true);
             await sleep(35);
-            if (!klines15m || klines15m.length < 40) continue;
+            if (!klines15mRaw || klines15mRaw.length < 41) continue;
+
+            const lastOpenTime = Number(klines15mRaw[klines15mRaw.length - 1][0]);
+            if (Date.now() - lastOpenTime > 31 * 60 * 1000) continue; // bayat veri, tekrar denenecek
+            const lastIsForming = Date.now() < lastOpenTime + 15 * 60 * 1000;
+            const klines15m = lastIsForming ? klines15mRaw.slice(0, -1) : klines15mRaw; // oluşmakta olan mumu at
+            lastEvalSlot.set(symbol, slot);
             scannedCount++;
 
             const opens15 = klines15m.map(k => parseFloat(k[1]));
@@ -1954,23 +1965,31 @@ async function scanMarket() {
             const currentOpen = opens15[opens15.length - 1];
             const currentHigh = highs15[highs15.length - 1];
             const currentLow = lows15[lows15.length - 1];
-            const currentPrice = closes15[closes15.length - 1];
+            const closedClose = closes15[closes15.length - 1];
 
             const stoch15m = calculateStochRSI(closes15);
 
             const prevOpen = opens15[opens15.length - 2];
             const prevClose = closes15[closes15.length - 2];
-            const bodySize = Math.abs(currentPrice - currentOpen);
-            const lowerWick = Math.min(currentOpen, currentPrice) - currentLow;
-            const upperWick = currentHigh - Math.max(currentOpen, currentPrice);
+            const bodySize = Math.abs(closedClose - currentOpen);
+            const lowerWick = Math.min(currentOpen, closedClose) - currentLow;
+            const upperWick = currentHigh - Math.max(currentOpen, closedClose);
 
-            const hasBullReversalCandle = (currentPrice > currentOpen && upperWick <= bodySize * 1.8) || (prevClose > prevOpen && currentPrice >= prevClose && lowerWick >= upperWick);
-            const hasBearReversalCandle = (currentPrice < currentOpen && lowerWick <= bodySize * 1.8) || (prevClose < prevOpen && currentPrice <= prevClose && upperWick >= lowerWick);
+            const hasBullReversalCandle = (closedClose > currentOpen && upperWick <= bodySize * 1.8) || (prevClose > prevOpen && closedClose >= prevClose && lowerWick >= upperWick);
+            const hasBearReversalCandle = (closedClose < currentOpen && lowerWick <= bodySize * 1.8) || (prevClose < prevOpen && closedClose <= prevClose && upperWick >= lowerWick);
 
             const isPotentialLong = (stoch15m.k <= prof.stochLong && stoch15m.bullCross && hasBullReversalCandle && btc.btcTrend !== "DUMP");
             const isPotentialShort = (stoch15m.k >= prof.stochShort && stoch15m.bearCross && hasBearReversalCandle && btc.btcTrend !== "PUMP");
 
             if (!isPotentialLong && !isPotentialShort) continue;
+
+            // Giriş fiyatı: sinyal kapanmış mumdan gelir, giriş canlı fiyattan yapılır
+            let currentPrice = closedClose;
+            try {
+                const lp = (await refreshAllPrices(3000)).get(symbol);
+                if (lp > 0) currentPrice = lp;
+            } catch (e) {}
+            if (Math.abs(currentPrice - closedClose) / closedClose > 0.005) continue; // fiyat sinyalden %0.5'ten fazla uzaklaştı, kovalama
 
             const volData = analyze15MVolume(klines15m);
             if (!volData.isAlive) continue;
@@ -2091,7 +2110,7 @@ async function scanMarket() {
             saveWalletState();
 
             logSignalOpen({
-                id: `${symbol}_${Date.now()}`, t: Date.now(), sym: symbol, side, grp: prof.group,
+                id: `${symbol}_${Date.now()}`, ver: 'kapali-mum', t: Date.now(), sym: symbol, side, grp: prof.group,
                 tier: quality.qualityTier, score: quality.score,
                 entry: currentPrice, slPct: parseFloat(slPct.toFixed(2)), tp1Pct: parseFloat(tp1Pct.toFixed(2)), fast: isFastRiskFreeMode ? 1 : 0,
                 adx: adxData.adx, strong: adxData.isStrongTrend ? 1 : 0, chop: adxData.isChoppy ? 1 : 0,
@@ -2117,7 +2136,7 @@ async function scanMarket() {
 
         if (!signalSentInThisCycle && (Date.now() - lastStatusReportTime >= 10 * 60 * 1000)) {
             const btcBadge = btc.btcTrend === "DUMP" ? "🔴 BTC Satışta" : btc.btcTrend === "PUMP" ? "🟢 BTC Alımda" : "⚪ Güvenli";
-            await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n⏳ <b>[${getTurkishTimeString()}] TARAMA RAPORU</b>\n🌐 Seans: ${session} | Taranan: ${scannedCount} | Açık: ${activeTrades.size}/${maxTotalActiveTrades}\n⚡ BTC Kalkanı: %${btc.change15m} (${btcBadge})\n👑 Dominans: ${domData.badge}\n☁️ Bulut Hafıza & Akıllı Önbellek: Aktif ✅\n\n${getStatsText()}\n\n⌨️ <i>Komutlar: /acik | /dominans | /kalkan | /kapat | /bakiye <miktar> | /sifirla | /kasa | /karne</i>`);
+            await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n⏳ <b>[${getTurkishTimeString()}] TARAMA RAPORU</b>\n🌐 Seans: ${session} | Mum Taraması: ${TARGET_COINS.filter(s => lastEvalSlot.get(s) === slot).length}/${TARGET_COINS.length} | Açık: ${activeTrades.size}/${maxTotalActiveTrades}\n⚡ BTC Kalkanı: %${btc.change15m} (${btcBadge})\n👑 Dominans: ${domData.badge}\n☁️ Bulut Hafıza & Akıllı Önbellek: Aktif ✅\n\n${getStatsText()}\n\n⌨️ <i>Komutlar: /acik | /dominans | /kalkan | /kapat | /bakiye <miktar> | /sifirla | /kasa | /karne</i>`);
             lastStatusReportTime = Date.now();
         }
     } catch (err) {
@@ -2152,7 +2171,7 @@ async function runLoop() {
 
     if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Açık işlemler artık ayrı döngüyle 4 sn'de bir takip ediliyor, TP1'de pozisyonun %${TP1_CLOSE_FRACTION * 100}'i kapanıyor, toplam marjin sınırı aktif.`);
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Sinyaller artık KAPANMIŞ 15 dk muma göre aranıyor (her coin mum başına bir kez). Komisyon/kayma modeli ve sinyal kaydı (/filtre) aktif.`);
     } else {
         await syncStateToTelegramCloud();
         await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
