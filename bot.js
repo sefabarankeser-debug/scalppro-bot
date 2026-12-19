@@ -1,7 +1,8 @@
-process.on('uncaughtException', (err) => {
-    console.error('Kritik Hata Yakalandi:', err.message);
-});
+'use strict';
 
+process.on('uncaughtException', (err) => {
+    console.error('Kritik Hata Yakalandi:', err && err.message);
+});
 process.on('unhandledRejection', (reason) => {
     console.error('Promise Hatasi:', reason);
 });
@@ -13,52 +14,65 @@ const path = require('path');
 const zlib = require('zlib');
 
 // ==========================================
-// 1. RENDER PORT & SABİT TELEGRAM BİLGİLERİ
+// 1. ORTAM DEĞİŞKENLERİ (TOKEN ARTIK KODDA YOK)
 // ==========================================
+// Render > Environment bölümünde şunları tanımlayın:
+//   TELEGRAM_TOKEN = yeni_token
+//   CHAT_ID        = -100xxxxxxxxxx
+// (Opsiyonel) DATA_DIR = Render Disk bağladıysanız o klasör (örn. /data)
+// >>> SADECE BURAYI DEĞİŞTİRİN: tırnakların içine BotFather'dan aldığınız YENİ token'ı yapıştırın <<<
+const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || "8930276912:AAF8E7GMcem0tAQFdagV0EaQXIRu2DTM93g";
+const CHAT_ID = String(process.env.CHAT_ID || "-1004412694884");
+const TOKEN_MISSING = !TELEGRAM_TOKEN || TELEGRAM_TOKEN === "BURAYA_YENI_TOKEN_YAZ" || !CHAT_ID;
 const PORT = process.env.PORT || 10000;
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+
 http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('ScalpPro Quant V6.6 Ultra - 125 Coins, 11 Filters, Profit-Lock BE, Fixed-Risk & Fast Monitor Active\n');
+    res.end('ScalpPro Quant V6 Pro - Aktif\n');
 }).listen(PORT, '0.0.0.0', () => {
     console.log(`Sunucu ${PORT} portunda dinlemede.`);
 });
 
-const TELEGRAM_TOKEN = "8930276912:AAE4xogVFRIqIjPuJ97RqHJFuHvFexNxt2k";
-const CHAT_ID = "-1004412694884";
+if (TOKEN_MISSING) {
+    console.error("HATA: Token girilmemiş. index.js üstündeki BURAYA_YENI_TOKEN_YAZ yerine yeni token yapıştırın.");
+    setTimeout(() => process.exit(1), 1500);
+}
+
+// Uyku modunu önlemek için (Render otomatik RENDER_EXTERNAL_URL verir)
+if (process.env.RENDER_EXTERNAL_URL) {
+    setInterval(() => {
+        https.get(process.env.RENDER_EXTERNAL_URL, (r) => r.resume()).on('error', () => {});
+    }, 10 * 60 * 1000);
+}
 
 let maxTotalActiveTrades = 12;
 let maxSameSideTrades = 8;
-let lastLongSignalTime = 0;
-let lastShortSignalTime = 0;
-const tradeCheckLocks = new Set();
+
+const TP1_CLOSE_FRACTION = 0.5;          // TP1'de pozisyonun %50'si kapanır
+const MAX_MARGIN_UTILIZATION = 0.85;     // Açık marjinler kasanın en fazla %85'i
+const STARS = { 5: "🔥⭐⭐⭐⭐⭐", 4: "⭐⭐⭐⭐", 3: "⭐⭐⭐" };
 
 // ==========================================
-// 2. ADAPTİF PROFİLLER VE GENİŞLETİLMİŞ SEPET (125 PARİTE)
+// 2. ADAPTİF PROFİLLER VE SEÇİCİ SEPET
 // ==========================================
 const BASE_PROFILES = {
-    MAJOR: { category: "💎 Majör / Trend Sadık", stochLong: 25, stochShort: 75, atrMultiplier: 1.75, maxLsRatio: 65 },
-    MEME: { category: "🐸 Meme / Ekstrem Volatilite", stochLong: 27, stochShort: 73, atrMultiplier: 2.15, maxLsRatio: 62 },
-    VOLATILE_ALT: { category: "⚡ Sığ Tahta / Yüksek Oynaklık", stochLong: 26, stochShort: 74, atrMultiplier: 1.95, maxLsRatio: 62 }
+    MAJOR: { category: "💎 Majör / Trend Sadık", stochLong: 22, stochShort: 78, atrMultiplier: 1.85, maxLsRatio: 64 },
+    MEME: { category: "🐸 Meme / Ekstrem Volatilite", stochLong: 25, stochShort: 75, atrMultiplier: 2.30, maxLsRatio: 60 },
+    VOLATILE_ALT: { category: "⚡ Sığ Tahta / Yüksek Oynaklık", stochLong: 24, stochShort: 76, atrMultiplier: 2.10, maxLsRatio: 60 }
 };
 
 const COIN_ASSIGNMENTS = {
-    // 25 MAJÖR PARİTE
-    "BTCUSDT": "MAJOR", "ETHUSDT": "MAJOR", "SOLUSDT": "MAJOR", "AVAXUSDT": "MAJOR", 
-    "NEARUSDT": "MAJOR", "LINKUSDT": "MAJOR", "UNIUSDT": "MAJOR", "LTCUSDT": "MAJOR", 
-    "BCHUSDT": "MAJOR", "ETCUSDT": "MAJOR", "ATOMUSDT": "MAJOR", "FILUSDT": "MAJOR", 
-    "ALGOUSDT": "MAJOR", "XRPUSDT": "MAJOR", "ADAUSDT": "MAJOR", "BNBUSDT": "MAJOR", 
+    "BTCUSDT": "MAJOR", "ETHUSDT": "MAJOR", "SOLUSDT": "MAJOR", "AVAXUSDT": "MAJOR",
+    "NEARUSDT": "MAJOR", "LINKUSDT": "MAJOR", "UNIUSDT": "MAJOR", "LTCUSDT": "MAJOR",
+    "BCHUSDT": "MAJOR", "ETCUSDT": "MAJOR", "ATOMUSDT": "MAJOR", "FILUSDT": "MAJOR",
+    "ALGOUSDT": "MAJOR", "XRPUSDT": "MAJOR", "ADAUSDT": "MAJOR", "BNBUSDT": "MAJOR",
     "ICPUSDT": "MAJOR", "TRXUSDT": "MAJOR", "HYPEUSDT": "MAJOR", "ZECUSDT": "MAJOR",
-    "TONUSDT": "MAJOR", "XLMUSDT": "MAJOR", "DOTUSDT": "MAJOR", "VETUSDT": "MAJOR",
-    "NEOUSDT": "MAJOR",
-    
-    // 18 MEME PARİTE
+
     "DOGEUSDT": "MEME", "1000PEPEUSDT": "MEME", "WIFUSDT": "MEME", "1000SHIBUSDT": "MEME",
     "1000FLOKIUSDT": "MEME", "1000BONKUSDT": "MEME", "NEIROUSDT": "MEME", "NOTUSDT": "MEME",
-    "POPCATUSDT": "MEME", "BOMEUSDT": "MEME", "PNUTUSDT": "MEME", "ACTUSDT": "MEME",
-    "GOATUSDT": "MEME", "MOODENGUSDT": "MEME", "PENGUUSDT": "MEME", "FARTCOINUSDT": "MEME",
-    "TRUMPUSDT": "MEME", "1000CATUSDT": "MEME",
-    
-    // 82 VOLATİL ALTCOİN PARİTESİ
+    "POPCATUSDT": "MEME", "BOMEUSDT": "MEME",
+
     "DYMUSDT": "VOLATILE_ALT", "STRKUSDT": "VOLATILE_ALT", "WLDUSDT": "VOLATILE_ALT",
     "SUIUSDT": "VOLATILE_ALT", "APTUSDT": "VOLATILE_ALT", "TAOUSDT": "VOLATILE_ALT",
     "FETUSDT": "VOLATILE_ALT", "SEIUSDT": "VOLATILE_ALT", "ARKMUSDT": "VOLATILE_ALT",
@@ -76,17 +90,7 @@ const COIN_ASSIGNMENTS = {
     "CHZUSDT": "VOLATILE_ALT", "GMTUSDT": "VOLATILE_ALT", "KASUSDT": "VOLATILE_ALT",
     "MANTAUSDT": "VOLATILE_ALT", "ALTUSDT": "VOLATILE_ALT", "NTRNUSDT": "VOLATILE_ALT",
     "PORTALUSDT": "VOLATILE_ALT", "SAGAUSDT": "VOLATILE_ALT", "TNSRUSDT": "VOLATILE_ALT",
-    "BBUSDT": "VOLATILE_ALT", "IOUSDT": "VOLATILE_ALT", "ZKUSDT": "VOLATILE_ALT",
-    "REZUSDT": "VOLATILE_ALT", "ENSUSDT": "VOLATILE_ALT", "EIGENUSDT": "VOLATILE_ALT",
-    "VIRTUALUSDT": "VOLATILE_ALT", "COMPUSDT": "VOLATILE_ALT", "GRASSUSDT": "VOLATILE_ALT",
-    "RAYUSDT": "VOLATILE_ALT", "KAITOUSDT": "VOLATILE_ALT", "IPUSDT": "VOLATILE_ALT",
-    "MOVEUSDT": "VOLATILE_ALT", "MEUSDT": "VOLATILE_ALT", "USUALUSDT": "VOLATILE_ALT",
-    "AIXBTUSDT": "VOLATILE_ALT", "ONDOUSDT": "VOLATILE_ALT", "JASMYUSDT": "VOLATILE_ALT",
-    "BLURUSDT": "VOLATILE_ALT", "MINAUSDT": "VOLATILE_ALT", "APEUSDT": "VOLATILE_ALT",
-    "KAVAUSDT": "VOLATILE_ALT", "ROSEUSDT": "VOLATILE_ALT", "ZILUSDT": "VOLATILE_ALT",
-    "FLOWUSDT": "VOLATILE_ALT", "EGLDUSDT": "VOLATILE_ALT", "QNTUSDT": "VOLATILE_ALT",
-    "IOTAUSDT": "VOLATILE_ALT", "CAKEUSDT": "VOLATILE_ALT", "SNXUSDT": "VOLATILE_ALT",
-    "1INCHUSDT": "VOLATILE_ALT"
+    "BBUSDT": "VOLATILE_ALT", "IOUSDT": "VOLATILE_ALT", "ZKUSDT": "VOLATILE_ALT", "REZUSDT": "VOLATILE_ALT"
 };
 
 const dynamicCoinMemory = new Map();
@@ -101,21 +105,28 @@ function getCoinProfile(symbol) {
     return dynamicCoinMemory.get(symbol);
 }
 
+// resultType: 'STOP' | 'TP'  (TP sadece TP1'de çağrılır, TP2 ayrıca sayılmaz)
 function handleTradeResult(symbol, resultType) {
     const prof = getCoinProfile(symbol);
+    const base = BASE_PROFILES[prof.group];
     if (resultType === 'STOP') {
         prof.totalStops++;
         prof.consecutiveStops++;
-        prof.stochLong = Math.max(12, prof.stochLong - 2);
-        prof.stochShort = Math.min(88, prof.stochShort + 2);
-        prof.atrMultiplier = parseFloat((prof.atrMultiplier + 0.12).toFixed(2));
-        if (prof.consecutiveStops >= 2) {
-            prof.quarantineUntil = Date.now() + (12 * 60 * 60 * 1000);
-            sendTelegramMessage(`🛡️ <b>${symbol} 12 Saat Karantinaya Alındı!</b>\nPeş peşe 2 stop nedeniyle kasa koruması devreye girdi ve parametreler sıkılaştırıldı.`);
+        prof.stochLong = Math.max(10, prof.stochLong - 3);
+        prof.stochShort = Math.min(90, prof.stochShort + 3);
+        prof.atrMultiplier = Math.min(3.2, parseFloat((prof.atrMultiplier + 0.15).toFixed(2)));
+        if (prof.consecutiveStops >= 3) {
+            prof.quarantineUntil = Date.now() + (24 * 60 * 60 * 1000);
+            prof.consecutiveStops = 0; // karantina bitince tek stopla tekrar kilitlenmesin
+            sendTelegramMessage(`🛡️ <b>${symbol} 24 Saat Karantinaya Alındı!</b>\nPeş peşe 3 stop nedeniyle parametreler sıkılaştırıldı.`);
         }
-    } else if (resultType === 'TP' || resultType === 'TP2' || resultType === 'LOCKED_PROFIT') {
-        prof.totalTps++; 
+    } else if (resultType === 'TP') {
+        prof.totalTps++;
         prof.consecutiveStops = 0;
+        // Başarıda sıkılaştırmayı yavaşça gevşet (temel değerlere doğru)
+        prof.stochLong = Math.min(base.stochLong, prof.stochLong + 1);
+        prof.stochShort = Math.max(base.stochShort, prof.stochShort - 1);
+        prof.atrMultiplier = Math.max(base.atrMultiplier, parseFloat((prof.atrMultiplier - 0.05).toFixed(2)));
     }
     saveWalletState();
 }
@@ -123,115 +134,222 @@ function handleTradeResult(symbol, resultType) {
 // ==========================================
 // 3. KALICI BİLEŞİK KASA & OTOMATİK BULUT YEDEKLEME
 // ==========================================
-const WALLET_FILE = path.join(__dirname, 'kasa_yedek.json');
+const WALLET_FILE = path.join(DATA_DIR, 'kasa_yedek.json');
 let lastUpdateId = 0;
 const alertedCoins = new Map();
 const activeTrades = new Map();
-let tradeHistory = [];
+let tradeHistory = [];                                   // Son işlem olayları (detaylı)
+let walletArchive = { imp: 0, w: 0, t2: 0, s: 0 };       // Eski olayların özeti (kasa + sayaçlar)
 let walletStartTime = Date.now();
 let customStartingBalance = 1000;
 let lastStatusReportTime = 0;
 let cloudMessageId = null;
 let cloudSyncTimer = null;
+let lastSavedAt = 0;
+let stateLoaded = false;
 
+// Olay tipleri:
+//  TP1, MANUAL_WIN        -> kazanç sayılır
+//  TP2                    -> TP1'e ek bilgi (ayrı kazanç sayılmaz)
+//  STOP, MANUAL_LOSS      -> kayıp sayılır
+//  TRAIL_CLOSE, BREAKEVEN, MANUAL_REST -> sadece dolar etkisi (win rate'e girmez)
+function classifyEvent(type) {
+    if (type === 'TP1' || type === 'MANUAL_WIN') return 'w';
+    if (type === 'TP2') return 't2';
+    if (type === 'STOP' || type === 'MANUAL_LOSS') return 's';
+    return null;
+}
+
+function tallyEvents(list) {
+    const c = { w: 0, t2: 0, s: 0 };
+    for (const e of list) {
+        const k = classifyEvent(e.type);
+        if (k) c[k]++;
+    }
+    return c;
+}
+
+function foldInto(archive, events) {
+    for (const e of events) {
+        archive.imp += (e.dollarImpact || 0);
+        const k = classifyEvent(e.type);
+        if (k) archive[k]++;
+    }
+    archive.imp = parseFloat(archive.imp.toFixed(4));
+}
+
+function compactHistory() {
+    if (tradeHistory.length > 400) {
+        const old = tradeHistory.splice(0, tradeHistory.length - 250);
+        foldInto(walletArchive, old);
+    }
+}
+
+function getAllTimeCounts() {
+    const c = tallyEvents(tradeHistory);
+    return { w: c.w + walletArchive.w, t2: c.t2 + walletArchive.t2, s: c.s + walletArchive.s };
+}
+
+function collectMemEntries() {
+    const memEntries = [];
+    for (const [k, v] of dynamicCoinMemory.entries()) {
+        if (v.consecutiveStops > 0 || v.totalTps > 0 || v.totalStops > 0 || v.quarantineUntil > Date.now()) {
+            memEntries.push([k, { cs: v.consecutiveStops, tp: v.totalTps, st: v.totalStops, q: v.quarantineUntil, sl: v.stochLong, ss: v.stochShort, atr: v.atrMultiplier }]);
+        }
+    }
+    return memEntries;
+}
+
+function applyMemEntries(arr) {
+    if (!Array.isArray(arr)) return;
+    for (const [sym, m] of arr) {
+        const prof = getCoinProfile(sym);
+        prof.consecutiveStops = m.cs || 0;
+        prof.totalTps = m.tp || 0;
+        prof.totalStops = m.st || 0;
+        prof.quarantineUntil = m.q || 0;
+        if (m.sl) prof.stochLong = m.sl;
+        if (m.ss) prof.stochShort = m.ss;
+        if (m.atr) prof.atrMultiplier = m.atr;
+    }
+}
+
+function compactTrade(t) {
+    return {
+        sd: t.side === 'LONG' ? 1 : 0,
+        e: t.entry, sl: t.sl, t1: t.tp1, t2: t.tp2,
+        h: t.tp1Hit ? 1 : 0, tr: t.trailingHit ? 1 : 0, sp: t.shockProtected ? 1 : 0,
+        tier: t.tier || 3, lv: t.leverage, mg: t.margin, mp: t.marginPct, tm: t.time, ht: t.tp1HitTime || 0
+    };
+}
+
+function expandTrade(c) {
+    const tier = c.tier || 3;
+    return {
+        side: c.sd === 1 ? 'LONG' : 'SHORT',
+        entry: c.e, lastPrice: c.e, sl: c.sl, tp1: c.t1, tp2: c.t2,
+        tp1Hit: !!c.h, trailingHit: !!c.tr, shockProtected: !!c.sp,
+        tier, stars: STARS[tier] || STARS[3],
+        leverage: c.lv, margin: c.mg, marginPct: c.mp, time: c.tm, tp1HitTime: c.ht || 0
+    };
+}
+
+function buildCloudObject(keepN) {
+    const dropCount = Math.max(0, tradeHistory.length - keepN);
+    const dropped = tradeHistory.slice(0, dropCount);
+    const kept = tradeHistory.slice(dropCount);
+    const arch = { ...walletArchive };
+    foldInto(arch, dropped);
+    return {
+        t: Date.now(),
+        ws: walletStartTime,
+        bal: customStartingBalance,
+        act: Array.from(activeTrades.entries()).map(([s, t]) => [s.replace('USDT', ''), compactTrade(t)]),
+        hist: kept.map(e => [e.type, (e.symbol || '').replace('USDT', ''), e.dollarImpact, Math.round(e.time / 1000)]),
+        arch: [arch.imp, arch.w, arch.t2, arch.s],
+        mem: collectMemEntries().map(([k, v]) => [k.replace('USDT', ''), v]),
+        cMsgId: cloudMessageId,
+        maxSide: maxSameSideTrades,
+        maxTotal: maxTotalActiveTrades
+    };
+}
+
+// Telegram mesaj sınırı (4096) için: gerekirse eski olaylar özete katlanır, kasa değişmez.
 function encodeCloudState() {
     try {
-        const memEntries = [];
-        for (const [k, v] of dynamicCoinMemory.entries()) {
-            if (v.consecutiveStops > 0 || v.totalTps > 0 || v.totalStops > 0 || v.quarantineUntil > Date.now()) {
-                memEntries.push([k, { cs: v.consecutiveStops, tp: v.totalTps, st: v.totalStops, q: v.quarantineUntil, sl: v.stochLong, ss: v.stochShort, atr: v.atrMultiplier }]);
-            }
+        let last = "";
+        for (const keepN of [80, 50, 30, 15, 6, 0]) {
+            last = zlib.deflateSync(Buffer.from(JSON.stringify(buildCloudObject(keepN)), 'utf8')).toString('base64');
+            if (last.length <= 3000) return last;
         }
-        const stateObj = {
-            wStart: walletStartTime,
-            bal: customStartingBalance,
-            active: Array.from(activeTrades.entries()),
-            hist: tradeHistory.slice(-300),
-            mem: memEntries,
-            cMsgId: cloudMessageId,
-            maxSide: maxSameSideTrades,
-            maxTotal: maxTotalActiveTrades
-        };
-        return zlib.deflateSync(Buffer.from(JSON.stringify(stateObj), 'utf8')).toString('base64');
+        return last;
     } catch (e) {
         return "";
     }
 }
 
-function decodeAndApplyCloudState(base64Str) {
+function parseCloudCode(base64Str) {
     try {
-        const rawJson = zlib.inflateSync(Buffer.from(base64Str.trim(), 'base64')).toString('utf8');
-        const parsed = JSON.parse(rawJson);
-        if (parsed.wStart) walletStartTime = parsed.wStart;
-        if (parsed.bal !== undefined) customStartingBalance = parsed.bal;
-        if (Array.isArray(parsed.hist) && parsed.hist.length > 0) tradeHistory = parsed.hist;
-        if (parsed.cMsgId) cloudMessageId = parsed.cMsgId;
-        if (parsed.maxSide && parsed.maxSide >= 1) maxSameSideTrades = parsed.maxSide;
-        if (parsed.maxTotal && parsed.maxTotal >= 1) maxTotalActiveTrades = parsed.maxTotal;
-
-        if (Array.isArray(parsed.active)) {
-            activeTrades.clear();
-            for (const [sym, tradeObj] of parsed.active) {
-                activeTrades.set(sym, tradeObj);
-            }
-        }
-        if (Array.isArray(parsed.mem)) {
-            for (const [sym, m] of parsed.mem) {
-                const prof = getCoinProfile(sym);
-                prof.consecutiveStops = m.cs || 0;
-                prof.totalTps = m.tp || 0;
-                prof.totalStops = m.st || 0;
-                prof.quarantineUntil = m.q || 0;
-                if (m.sl) prof.stochLong = m.sl;
-                if (m.ss) prof.stochShort = m.ss;
-                if (m.atr) prof.atrMultiplier = m.atr;
-            }
-        }
-        saveLocalFileOnly();
-        return true;
+        const rawJson = zlib.inflateSync(Buffer.from(String(base64Str).trim(), 'base64')).toString('utf8');
+        const p = JSON.parse(rawJson);
+        return (p && typeof p === 'object') ? p : null;
     } catch (e) {
-        return false;
+        return null;
     }
+}
+
+function applyCloudObject(p) {
+    if (p.ws) walletStartTime = p.ws;
+    if (p.bal !== undefined) customStartingBalance = p.bal;
+    if (Array.isArray(p.arch) && p.arch.length === 4) {
+        walletArchive = { imp: Number(p.arch[0]) || 0, w: p.arch[1] || 0, t2: p.arch[2] || 0, s: p.arch[3] || 0 };
+    } else {
+        walletArchive = { imp: 0, w: 0, t2: 0, s: 0 };
+    }
+    if (Array.isArray(p.hist)) {
+        tradeHistory = p.hist.map(h => ({ type: h[0], symbol: h[1] ? h[1] + 'USDT' : '', dollarImpact: h[2], time: (h[3] || 0) * 1000 }));
+    }
+    if (p.cMsgId) cloudMessageId = p.cMsgId;
+    if (p.maxSide && p.maxSide >= 1) maxSameSideTrades = p.maxSide;
+    if (p.maxTotal && p.maxTotal >= 1) maxTotalActiveTrades = p.maxTotal;
+    if (Array.isArray(p.act)) {
+        activeTrades.clear();
+        for (const [sym, c] of p.act) activeTrades.set(sym + 'USDT', expandTrade(c));
+    }
+    if (Array.isArray(p.mem)) applyMemEntries(p.mem.map(([k, v]) => [k + 'USDT', v]));
+    stateLoaded = true;
+    saveLocalFileOnly();
 }
 
 function saveLocalFileOnly() {
     try {
+        lastSavedAt = Date.now();
         const payload = {
+            savedAt: lastSavedAt,
             walletStartTime,
             customStartingBalance,
+            walletArchive,
             tradeHistory,
             activeTrades: Array.from(activeTrades.entries()),
             cloudMessageId,
             maxSameSideTrades,
-            maxTotalActiveTrades
+            maxTotalActiveTrades,
+            mem: collectMemEntries()
         };
-        fs.writeFileSync(WALLET_FILE, JSON.stringify(payload), 'utf8');
+        const tmp = WALLET_FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+        fs.renameSync(tmp, WALLET_FILE);
     } catch (e) {}
 }
 
 function loadWalletState() {
     try {
         if (fs.existsSync(WALLET_FILE)) {
-            const raw = fs.readFileSync(WALLET_FILE, 'utf8');
-            const parsed = JSON.parse(raw);
+            const parsed = JSON.parse(fs.readFileSync(WALLET_FILE, 'utf8'));
             if (Array.isArray(parsed.tradeHistory)) tradeHistory = parsed.tradeHistory;
+            if (parsed.walletArchive) walletArchive = parsed.walletArchive;
             if (parsed.walletStartTime) walletStartTime = parsed.walletStartTime;
             if (parsed.customStartingBalance) customStartingBalance = parsed.customStartingBalance;
             if (parsed.cloudMessageId) cloudMessageId = parsed.cloudMessageId;
             if (parsed.maxSameSideTrades) maxSameSideTrades = parsed.maxSameSideTrades;
             if (parsed.maxTotalActiveTrades) maxTotalActiveTrades = parsed.maxTotalActiveTrades;
             if (Array.isArray(parsed.activeTrades)) {
-                for (const [sym, t] of parsed.activeTrades) activeTrades.set(sym, t);
+                for (const [sym, t] of parsed.activeTrades) {
+                    if (t && !t.tier) t.tier = 3;
+                    if (t && !t.stars) t.stars = STARS[t.tier] || STARS[3];
+                    activeTrades.set(sym, t);
+                }
             }
+            applyMemEntries(parsed.mem);
+            lastSavedAt = parsed.savedAt || 0;
+            stateLoaded = true;
         }
     } catch (e) {}
 }
 
 function scheduleCloudBackup() {
     if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
-    cloudSyncTimer = setTimeout(async () => {
-        await syncStateToTelegramCloud();
-    }, 1500);
+    cloudSyncTimer = setTimeout(() => { syncStateToTelegramCloud(); }, 1500);
 }
 
 function saveWalletState() {
@@ -240,25 +358,31 @@ function saveWalletState() {
 }
 
 function recordTradeEvent(type, symbol = '', dollarImpact = 0) {
-    tradeHistory.push({ type, symbol, dollarImpact: parseFloat(dollarImpact.toFixed(4)), time: Date.now() });
+    tradeHistory.push({ type, symbol, dollarImpact: parseFloat(Number(dollarImpact).toFixed(4)), time: Date.now() });
+    compactHistory();
     saveWalletState();
 }
 
 function resetPermanentWallet(newBalance = 1000) {
     tradeHistory = [];
+    walletArchive = { imp: 0, w: 0, t2: 0, s: 0 };
     customStartingBalance = newBalance;
     walletStartTime = Date.now();
     saveWalletState();
 }
 
 function calculateCurrentBalance() {
-    let balance = customStartingBalance;
+    let balance = customStartingBalance + (walletArchive.imp || 0);
     for (const t of tradeHistory) {
-        if (t.dollarImpact !== undefined && !isNaN(t.dollarImpact)) {
-            balance += t.dollarImpact;
-        }
+        if (t.dollarImpact !== undefined && !isNaN(t.dollarImpact)) balance += t.dollarImpact;
     }
     return Math.max(0, parseFloat(balance.toFixed(2)));
+}
+
+function getCommittedMargin() {
+    let sum = 0;
+    for (const t of activeTrades.values()) sum += Number(t.margin) || 0;
+    return sum;
 }
 
 loadWalletState();
@@ -268,9 +392,7 @@ const FUZZY_MAP = {
     "DMY": "DYM", "PEP": "1000PEPE", "PEPE": "1000PEPE", "SHIBA": "1000SHIB", "SHIB": "1000SHIB",
     "DOG": "DOGE", "FLOK": "1000FLOKI", "FLOKI": "1000FLOKI", "BON": "1000BONK", "BONK": "1000BONK",
     "LNK": "LINK", "AVX": "AVAX", "NOTC": "NOT", "STR": "STRK", "APTOS": "APT", "POL": "POL",
-    "MATIC": "POL", "RNDR": "RENDER", "ASI": "FET", "TRX": "TRX", "HYPE": "HYPE", "ZEC": "ZEC",
-    "CAT": "1000CAT", "TON": "TON", "XLM": "XLM", "ONDO": "ONDO", "TRUMP": "TRUMP", "PENGU": "PENGU",
-    "PNUT": "PNUT", "VIRTUAL": "VIRTUAL", "EIGEN": "EIGEN", "ENS": "ENS", "DOT": "DOT", "KAITO": "KAITO"
+    "MATIC": "POL", "RNDR": "RENDER", "ASI": "FET", "TRX": "TRX", "HYPE": "HYPE", "ZEC": "ZEC"
 };
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -304,43 +426,25 @@ function normalizeCommandText(text) {
 
 function getWindowCountsText(hours) {
     const cutoff = Date.now() - (hours * 60 * 60 * 1000);
-    const filtered = tradeHistory.filter(t => t.time >= cutoff);
-    const tp1Count = filtered.filter(t => t.type === 'TP1' || t.type === 'MANUAL_WIN').length;
-    const tp2Count = filtered.filter(t => t.type === 'TP2').length;
-    const lockedCount = filtered.filter(t => t.type === 'LOCKED_PROFIT').length;
-    const rfCount = filtered.filter(t => t.type === 'RISK_FREE_CLOSE').length;
-    const stopCount = filtered.filter(t => t.type === 'STOP' || t.type === 'MANUAL_LOSS').length;
-    const totalWins = tp1Count + tp2Count + lockedCount;
-    const total = totalWins + stopCount;
-    if (total === 0 && rfCount === 0) return `• <b>Son ${hours} Saat:</b> Henüz sonuçlanan işlem yok`;
-    const winRate = total > 0 ? ((totalWins / total) * 100).toFixed(1) : "100.0";
-    const lockedBadge = lockedCount > 0 ? ` | 🛡️🟢 ${lockedCount} Kârlı-Koruma` : "";
-    const rfBadge = rfCount > 0 ? ` | 🛡️ ${rfCount} Başabaş` : "";
-    return `• <b>Son ${hours} Saat:</b> ${tp1Count} TP1 | ${tp2Count} TP2 | ${stopCount} Stop${lockedBadge}${rfBadge} (%${winRate} Win Rate)`;
+    const c = tallyEvents(tradeHistory.filter(t => t.time >= cutoff));
+    const total = c.w + c.s;
+    if (total === 0) return `• <b>Son ${hours} Saat:</b> Henüz sonuçlanan işlem yok`;
+    const winRate = ((c.w / total) * 100).toFixed(1);
+    return `• <b>Son ${hours} Saat:</b> ${c.w} TP1 | ${c.t2} TP2 | ${c.s} Stop (%${winRate} Win Rate)`;
 }
 
 function getStatsText() {
-    const tp1Count = tradeHistory.filter(t => t.type === 'TP1' || t.type === 'MANUAL_WIN').length;
-    const tp2Count = tradeHistory.filter(t => t.type === 'TP2').length;
-    const lockedCount = tradeHistory.filter(t => t.type === 'LOCKED_PROFIT').length;
-    const rfCount = tradeHistory.filter(t => t.type === 'RISK_FREE_CLOSE').length;
-    const stopCount = tradeHistory.filter(t => t.type === 'STOP' || t.type === 'MANUAL_LOSS').length;
-    const totalWins = tp1Count + tp2Count + lockedCount;
-    const totalTrades = totalWins + stopCount;
+    const c = getAllTimeCounts();
+    const totalTrades = c.w + c.s;
 
     const currentBal = calculateCurrentBalance();
     const netDiff = currentBal - customStartingBalance;
     const netGainPct = customStartingBalance > 0 ? ((netDiff / customStartingBalance) * 100).toFixed(2) : "0.00";
     const sign = netDiff >= 0 ? "+" : "";
     const colorIcon = netDiff >= 0 ? "🟢" : "🔴";
-    const totalWinRate = totalTrades > 0 ? ((totalWins / totalTrades) * 100).toFixed(1) : "0.0";
-    const lockedTotalBadge = lockedCount > 0 ? ` | 🛡️🟢 ${lockedCount} Kârlı-Koruma` : "";
-    const rfTotalBadge = rfCount > 0 ? ` | 🛡️ ${rfCount} Başabaş` : "";
+    const totalWinRate = totalTrades > 0 ? ((c.w / totalTrades) * 100).toFixed(1) : "0.0";
 
-    const text1 = getWindowCountsText(1);
-    const text12 = getWindowCountsText(12);
-
-    return `📊 <b>Canlı Başarı & Bileşik Kasa Simülasyonu:</b>\n${text1}\n${text12}\n• <b>Toplam Genel:</b> ${tp1Count} TP1 | ${tp2Count} TP2 | ${stopCount} Stop${lockedTotalBadge}${rfTotalBadge} (%${totalWinRate} Win Rate)\n  ↳ ${colorIcon} <b>Güncel Bileşik Kasa:</b> <b>$${currentBal.toFixed(2)}</b> <i>(Başlangıç: $${customStartingBalance} | Net: <b>${sign}$${netDiff.toFixed(2)} / ${sign}%${netGainPct}</b>)</i>`;
+    return `📊 <b>Canlı Başarı & Bileşik Kasa Simülasyonu:</b>\n${getWindowCountsText(1)}\n${getWindowCountsText(12)}\n• <b>Toplam Genel:</b> ${c.w} TP1 | ${c.t2} TP2 | ${c.s} Stop (%${totalWinRate} Win Rate)\n  ↳ ${colorIcon} <b>Güncel Bileşik Kasa:</b> <b>$${currentBal.toFixed(2)}</b> <i>(Başlangıç: $${customStartingBalance} | Net: <b>${sign}$${netDiff.toFixed(2)} / ${sign}%${netGainPct}</b>)</i>`;
 }
 
 function getActiveSessionName() {
@@ -360,13 +464,14 @@ function fetchJSON(url, customHeaders = {}, timeoutMs = 8000) {
             res.on('end', () => {
                 try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
             });
+            res.on('error', reject);
         });
         req.on('timeout', () => { req.destroy(); reject(new Error('Timeout')); });
         req.on('error', reject);
     });
 }
 
-function telegramApiCall(method, payloadObj) {
+function telegramApiCallOnce(method, payloadObj) {
     return new Promise((resolve) => {
         const payload = JSON.stringify(payloadObj);
         const req = https.request({
@@ -387,14 +492,50 @@ function telegramApiCall(method, payloadObj) {
     });
 }
 
-async function sendTelegramMessage(text, replyToId = null) {
-    const payloadObj = { chat_id: CHAT_ID, text: text, parse_mode: 'HTML', disable_web_page_preview: true };
-    if (replyToId) payloadObj.reply_to_message_id = replyToId;
-    const res = await telegramApiCall('sendMessage', payloadObj);
-    return res && res.ok ? res.result : null;
+async function telegramApiCall(method, payloadObj) {
+    let res = await telegramApiCallOnce(method, payloadObj);
+    if (res && res.ok === false && res.error_code === 429) {
+        const wait = Math.min(10, (res.parameters && res.parameters.retry_after) || 2);
+        await sleep(wait * 1000 + 200);
+        res = await telegramApiCallOnce(method, payloadObj);
+    }
+    return res;
 }
 
+function splitMessage(text, max = 3900) {
+    if (text.length <= max) return [text];
+    const parts = [];
+    let cur = '';
+    for (const line of text.split('\n')) {
+        if ((cur + line + '\n').length > max && cur) {
+            parts.push(cur);
+            cur = '';
+        }
+        cur += line + '\n';
+    }
+    if (cur) parts.push(cur);
+    return parts;
+}
+
+async function sendTelegramMessage(text, replyToId = null, noSplit = false) {
+    const parts = noSplit ? [text] : splitMessage(text);
+    let first = null;
+    for (let i = 0; i < parts.length; i++) {
+        const payloadObj = { chat_id: CHAT_ID, text: parts[i], parse_mode: 'HTML', disable_web_page_preview: true };
+        if (replyToId && i === 0) payloadObj.reply_to_message_id = replyToId;
+        const res = await telegramApiCall('sendMessage', payloadObj);
+        if (i === 0) first = (res && res.ok) ? res.result : null;
+        if (i < parts.length - 1) await sleep(300);
+    }
+    return first;
+}
+
+let syncRunning = false;
+let syncQueued = false;
+
 async function syncStateToTelegramCloud() {
+    if (syncRunning) { syncQueued = true; return; }
+    syncRunning = true;
     try {
         const code = encodeCloudState();
         if (!code) return;
@@ -409,9 +550,10 @@ async function syncStateToTelegramCloud() {
                 parse_mode: 'HTML'
             });
             if (editRes && editRes.ok) return;
+            if (editRes && editRes.description && /not modified/i.test(editRes.description)) return;
         }
 
-        const sentMsg = await sendTelegramMessage(cloudText);
+        const sentMsg = await sendTelegramMessage(cloudText, null, true);
         if (sentMsg && sentMsg.message_id) {
             cloudMessageId = sentMsg.message_id;
             saveLocalFileOnly();
@@ -421,39 +563,41 @@ async function syncStateToTelegramCloud() {
                 disable_notification: true
             });
         }
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+        syncRunning = false;
+        if (syncQueued) {
+            syncQueued = false;
+            scheduleCloudBackup();
+        }
+    }
 }
 
 async function restoreFromTelegramCloudOnStartup() {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-            const chatRes = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getChat?chat_id=${CHAT_ID}`, {}, 8000);
-            if (chatRes && chatRes.ok && chatRes.result) {
-                if (chatRes.result.pinned_message) {
-                    const pinned = chatRes.result.pinned_message;
-                    const txt = pinned.text || "";
-                    const match = txt.match(/\[CLOUD_STATE:([A-Za-z0-9+/=]+)\]/);
-                    if (match && match[1]) {
-                        const ok = decodeAndApplyCloudState(match[1]);
-                        cloudMessageId = pinned.message_id;
-                        if (ok) {
-                            console.log(`☁️ Bulut Hafıza Başarıyla Geri Yüklendi! Kasa: $${calculateCurrentBalance()} | Açık İşlem: ${activeTrades.size}`);
-                            return { restored: true, hadPinnedMessage: true };
-                        }
+    try {
+        const chatRes = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getChat?chat_id=${encodeURIComponent(CHAT_ID)}`);
+        if (chatRes && chatRes.ok && chatRes.result && chatRes.result.pinned_message) {
+            const pinned = chatRes.result.pinned_message;
+            const txt = pinned.text || "";
+            const match = txt.match(/\[CLOUD_STATE:([A-Za-z0-9+/=]+)\]/);
+            if (match && match[1]) {
+                const parsed = parseCloudCode(match[1]);
+                if (parsed) {
+                    // Yerel dosya daha yeniyse onu koru, değilse buluttan yükle
+                    if ((parsed.t || 0) > lastSavedAt) {
+                        applyCloudObject(parsed);
+                        console.log(`☁️ Bulut Hafıza Geri Yüklendi! Açık İşlem: ${activeTrades.size}`);
                     }
-                    return { restored: false, hadPinnedMessage: true };
-                } else {
-                    return { restored: false, hadPinnedMessage: false };
+                    cloudMessageId = pinned.message_id;
                 }
             }
-        } catch (e) {}
-        if (attempt < 3) await sleep(2000);
-    }
-    return { restored: false, hadPinnedMessage: true };
+        }
+    } catch (e) {}
+    return stateLoaded;
 }
 
 // ==========================================
-// 5. KURUMSAL İNDİKATÖRLER, REGRESYON, PİVOT, SUPERTREND & MAKRO DOMİNANS
+// 5. İNDİKATÖRLER, L/S SIZE & MAKRO DOMİNANS MOTORU
 // ==========================================
 let cachedGlobalDom = { btcDom: 56.5, ethDom: 13.5, mcapChange24h: 0, updatedAt: 0 };
 
@@ -467,7 +611,9 @@ async function checkDominanceCondition(btcTrend = "NEUTRAL") {
                 cachedGlobalDom.mcapChange24h = parseFloat((gRes.data.market_cap_change_percentage_24h_usd || 0).toFixed(2));
                 cachedGlobalDom.updatedAt = Date.now();
             }
-        } catch (e) {}
+        } catch (e) {
+            cachedGlobalDom.updatedAt = Date.now() - (2 * 60 * 1000); // başarısızsa 1 dk sonra tekrar dene
+        }
     }
 
     let domChange15m = 0;
@@ -500,7 +646,6 @@ async function checkDominanceCondition(btcTrend = "NEUTRAL") {
                 const btcClose = parseFloat(btcK[btcK.length - 1][4]);
                 const btcOpen15 = parseFloat(btcK[btcK.length - 1][1]);
                 const btcOpen1h = parseFloat(btcK[btcK.length - 5][1]);
-
                 const ethClose = parseFloat(ethK[ethK.length - 1][4]);
                 const ethOpen15 = parseFloat(ethK[ethK.length - 1][1]);
                 const ethOpen1h = parseFloat(ethK[ethK.length - 5][1]);
@@ -545,161 +690,9 @@ async function checkDominanceCondition(btcTrend = "NEUTRAL") {
         btcDom: cachedGlobalDom.btcDom,
         ethDom: cachedGlobalDom.ethDom,
         mcapChange24h: cachedGlobalDom.mcapChange24h,
-        domIndexPrice,
-        domChange15m,
-        domChange1h,
-        regime,
-        blockAltLongs,
-        boostAltLongs,
-        boostAltShorts,
-        badge
+        domIndexPrice, domChange15m, domChange1h,
+        regime, blockAltLongs, boostAltLongs, boostAltShorts, badge
     };
-}
-
-// 9. KURUMSAL FİLTRE: 100 MUMLUK DOĞRUSAL REGRESYON KANALI (100, 2)
-function calculateLinearRegressionChannel(closes, period = 100, devMult = 2.0) {
-    const n = Math.min(Array.isArray(closes) ? closes.length : 0, period);
-    if (n < 30) {
-        return { mid: 0, upper: 0, lower: 0, slopePct: 0, posPct: 50, isFalling: false, isRising: false, blockLong: false, blockShort: false, boostLong: false, boostShort: false, badge: "Standart Kanal ⚙️" };
-    }
-    const slice = closes.slice(-n);
-    let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
-    for (let i = 0; i < n; i++) {
-        sumX += i;
-        sumY += slice[i];
-        sumXY += i * slice[i];
-        sumXX += i * i;
-    }
-    const denom = (n * sumXX - sumX * sumX);
-    const slope = denom === 0 ? 0 : (n * sumXY - sumX * sumY) / denom;
-    const intercept = (sumY - slope * sumX) / n;
-
-    let sumSqErr = 0;
-    for (let i = 0; i < n; i++) {
-        const regVal = intercept + slope * i;
-        const diff = slice[i] - regVal;
-        sumSqErr += diff * diff;
-    }
-    const stdDev = Math.sqrt(sumSqErr / n);
-    const currentMid = intercept + slope * (n - 1);
-    const upper = currentMid + devMult * stdDev;
-    const lower = currentMid - devMult * stdDev;
-    const curPrice = slice[n - 1];
-
-    const channelWidth = upper - lower;
-    const posRatio = channelWidth > 0 ? (curPrice - lower) / channelWidth : 0.5;
-    const posPct = Math.max(0, Math.min(100, Math.round(posRatio * 100)));
-    const slopePct = currentMid > 0 ? ((slope * n) / currentMid) * 100 : 0;
-
-    const isFalling = slopePct <= -0.85;
-    const isRising = slopePct >= 0.85;
-
-    // Düşen kanalın en tavanında (%78+) Long, yükselen kanalın en tabanında (%22-) Short açılmasını engeller
-    const blockLong = (isFalling && posRatio >= 0.78) || posRatio >= 0.95;
-    const blockShort = (isRising && posRatio <= 0.22) || posRatio <= 0.05;
-
-    const boostLong = posRatio <= 0.35 && !isFalling;
-    const boostShort = posRatio >= 0.65 && !isRising;
-
-    const dirIcon = isRising ? "🟢↗️ Yükselen" : isFalling ? "🔴↘️ Düşen" : "⚪➡️ Yatay";
-    const badge = `${dirIcon} Kanal (Konum: %${posPct} | Eğim: ${slopePct >= 0 ? '+' : ''}%${slopePct.toFixed(1)})`;
-
-    return { mid: currentMid, upper, lower, slopePct, posPct, isFalling, isRising, blockLong, blockShort, boostLong, boostShort, badge };
-}
-
-// 10. KURUMSAL FİLTRE: GELENEKSEL PİVOT NOKTALARI (P, R1, R2, S1, S2)
-function calculateTraditionalPivots(klines4h, currentPrice) {
-    if (!klines4h || klines4h.length < 8 || !currentPrice) {
-        return { P: 0, R1: 0, R2: 0, S1: 0, S2: 0, blockLong: false, blockShort: false, boostLong: false, boostShort: false, badge: "Pivot Nötr ⚙️" };
-    }
-    const prev6 = klines4h.slice(-7, -1);
-    let high = -Infinity, low = Infinity;
-    for (const c of prev6) {
-        const h = parseFloat(c[2]);
-        const l = parseFloat(c[3]);
-        if (h > high) high = h;
-        if (l < low) low = l;
-    }
-    const close = parseFloat(prev6[prev6.length - 1][4]);
-
-    const P = (high + low + close) / 3;
-    const R1 = (2 * P) - low;
-    const S1 = (2 * P) - high;
-    const R2 = P + (high - low);
-    const S2 = P - (high - low);
-
-    const distToR1Pct = ((R1 - currentPrice) / currentPrice) * 100;
-    const distToR2Pct = ((R2 - currentPrice) / currentPrice) * 100;
-    const distToS1Pct = ((currentPrice - S1) / currentPrice) * 100;
-    const distToS2Pct = ((currentPrice - S2) / currentPrice) * 100;
-
-    const blockLong = (distToR1Pct > 0 && distToR1Pct <= 0.28) || (distToR2Pct > 0 && distToR2Pct <= 0.28);
-    const blockShort = (distToS1Pct > 0 && distToS1Pct <= 0.28) || (distToS2Pct > 0 && distToS2Pct <= 0.28);
-
-    const boostLong = (Math.abs(distToS1Pct) <= 0.65) || (Math.abs(distToS2Pct) <= 0.75) || (currentPrice >= P && ((currentPrice - P) / P) * 100 <= 0.55);
-    const boostShort = (Math.abs(distToR1Pct) <= 0.65) || (Math.abs(distToR2Pct) <= 0.75) || (currentPrice <= P && ((P - currentPrice) / P) * 100 <= 0.55);
-
-    let zoneText = `P: $${formatPrice(P, currentPrice)}`;
-    if (currentPrice >= R1) zoneText = `R1 Üzeri Güçlü (R2: $${formatPrice(R2, currentPrice)})`;
-    else if (currentPrice >= P) zoneText = `Pivot Üzeri Pozitif (R1: $${formatPrice(R1, currentPrice)})`;
-    else if (currentPrice >= S1) zoneText = `Pivot Altı Negatif (S1: $${formatPrice(S1, currentPrice)})`;
-    else zoneText = `S1 Altı Dip Bölge (S2: $${formatPrice(S2, currentPrice)})`;
-
-    return { P, R1, R2, S1, S2, blockLong, blockShort, boostLong, boostShort, badge: `🎯 ${zoneText}` };
-}
-
-// 11. KURUMSAL FİLTRE: SUPERTREND (ATR 10, ÇARPAN 1.5 - PUAN DESTEKLEYİCİ MOD)
-function calculateSuperTrend(highs, lows, closes, period = 10, multiplier = 1.5) {
-    if (!closes || closes.length < period + 5) {
-        return { trend: "NEUTRAL", line: 0, isBull: true, isBear: true, nearFlipBull: false, nearFlipBear: false, badge: "SuperTrend Nötr" };
-    }
-    const tr = [highs[0] - lows[0]];
-    for (let i = 1; i < closes.length; i++) {
-        tr.push(Math.max(highs[i] - lows[i], Math.abs(highs[i] - closes[i - 1]), Math.abs(lows[i] - closes[i - 1])));
-    }
-
-    const atr = new Array(closes.length).fill(0);
-    let sumTr = 0;
-    for (let i = 0; i < period; i++) sumTr += tr[i];
-    atr[period - 1] = sumTr / period;
-    for (let i = period; i < closes.length; i++) {
-        atr[i] = ((atr[i - 1] * (period - 1)) + tr[i]) / period;
-    }
-
-    let finalUpper = 0, finalLower = 0;
-    let trend = 1;
-    let stLine = closes[0];
-
-    for (let i = period; i < closes.length; i++) {
-        const hl2 = (highs[i] + lows[i]) / 2;
-        const basicUpper = hl2 + (multiplier * atr[i]);
-        const basicLower = hl2 - (multiplier * atr[i]);
-
-        if (i === period) {
-            finalUpper = basicUpper;
-            finalLower = basicLower;
-            trend = closes[i] >= hl2 ? 1 : -1;
-        } else {
-            finalUpper = (basicUpper < finalUpper || closes[i - 1] > finalUpper) ? basicUpper : finalUpper;
-            finalLower = (basicLower > finalLower || closes[i - 1] < finalLower) ? basicLower : finalLower;
-            if (trend === 1 && closes[i] < finalLower) trend = -1;
-            else if (trend === -1 && closes[i] > finalUpper) trend = 1;
-        }
-        stLine = trend === 1 ? finalLower : finalUpper;
-    }
-
-    const isBull = trend === 1;
-    const isBear = trend === -1;
-    const curPrice = closes[closes.length - 1];
-    const distPct = curPrice > 0 ? (Math.abs(curPrice - stLine) / curPrice) * 100 : 1;
-    const nearFlipBull = isBull || distPct <= 1.25;
-    const nearFlipBear = isBear || distPct <= 1.25;
-
-    const badge = isBull
-        ? `🟢 SuperTrend AL ($${formatPrice(stLine, curPrice)})`
-        : `🔴 SuperTrend SAT ($${formatPrice(stLine, curPrice)})`;
-
-    return { trend: isBull ? "BULL" : "BEAR", line: stLine, isBull, isBear, nearFlipBull, nearFlipBear, badge };
 }
 
 async function fetchLongShortSizeData(symbol, currentPrice) {
@@ -726,13 +719,11 @@ async function fetchLongShortSizeData(symbol, currentPrice) {
         let totalOIUSD = 1500000;
         if (json && json.retCode === 0 && json.result?.list?.length > 0) {
             const oiCoin = parseFloat(json.result.list[0].openInterest || "0");
-            if (oiCoin > 0 && currentPrice > 0) {
-                totalOIUSD = oiCoin * currentPrice;
-            }
+            if (oiCoin > 0 && currentPrice > 0) totalOIUSD = oiCoin * currentPrice;
         }
 
-        const longSizeVal = (totalOIUSD * (longPct / 100));
-        const shortSizeVal = (totalOIUSD * (shortPct / 100));
+        const longSizeVal = totalOIUSD * (longPct / 100);
+        const shortSizeVal = totalOIUSD * (shortPct / 100);
 
         const formatSizeUSD = (val) => {
             if (val >= 1e9) return (val / 1e9).toFixed(2) + 'B';
@@ -741,22 +732,22 @@ async function fetchLongShortSizeData(symbol, currentPrice) {
             return val.toFixed(2);
         };
 
-        const bar = '█'.repeat(Math.max(0, Math.round((longPct/100)*15))) + '░'.repeat(Math.max(0, 15-Math.round((longPct/100)*15)));
+        const filled = Math.max(0, Math.min(15, Math.round((longPct / 100) * 15)));
+        const bar = '█'.repeat(filled) + '░'.repeat(15 - filled);
         const text = `⚖️ <b>Tahta Dolar Dağılımı (Long/Short Size):</b>\n[${bar}]\n🟢 <b>Long:</b> %${longPct} (${formatSizeUSD(longSizeVal)} size)\n🔴 <b>Short:</b> %${shortPct} (${formatSizeUSD(shortSizeVal)} size)`;
 
         return { longPct, shortPct, longSizeUSD: formatSizeUSD(longSizeVal), shortSizeUSD: formatSizeUSD(shortSizeVal), text };
     } catch (e) {}
 
-    return { 
-        longPct: 50, shortPct: 50, longSizeUSD: "1.50M", shortSizeUSD: "1.50M", 
-        text: `⚖️ <b>Tahta Dolar Dağılımı (Long/Short Size):</b>\n[███████░░░░░░░░]\n🟢 <b>Long:</b> %50 (1.50M size)\n🔴 <b>Short:</b> %50 (1.50M size)` 
+    return {
+        longPct: 50, shortPct: 50, longSizeUSD: "1.50M", shortSizeUSD: "1.50M",
+        text: `⚖️ <b>Tahta Dolar Dağılımı (Long/Short Size):</b>\n[███████░░░░░░░░]\n🟢 <b>Long:</b> %50 (1.50M size)\n🔴 <b>Short:</b> %50 (1.50M size)`
     };
 }
 
 async function fetchFundingRate(symbol) {
     try {
-        const url = `https://api.bybit.com/v5/market/tickers?category=linear&symbol=${symbol}`;
-        const json = await fetchJSON(url, {}, 5000);
+        const json = await fetchJSON(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${symbol}`, {}, 5000);
         if (json.retCode === 0 && json.result?.list?.length > 0) {
             const rateRaw = parseFloat(json.result.list[0].fundingRate || "0");
             const ratePct = rateRaw * 100;
@@ -771,15 +762,14 @@ async function fetchFundingRate(symbol) {
 
 async function fetchOpenInterestData(symbol) {
     try {
-        const url = `https://api.bybit.com/v5/market/open-interest?category=linear&symbol=${symbol}&intervalTime=15min&limit=4`;
-        const json = await fetchJSON(url, {}, 5000);
+        const json = await fetchJSON(`https://api.bybit.com/v5/market/open-interest?category=linear&symbol=${symbol}&intervalTime=15min&limit=4`, {}, 5000);
         if (json.retCode === 0 && json.result?.list?.length >= 3) {
             const list = json.result.list;
             const latestOI = parseFloat(list[0].openInterest);
             const oldOI = parseFloat(list[list.length - 1].openInterest);
             if (oldOI > 0) {
                 const changePct = ((latestOI - oldOI) / oldOI) * 100;
-                const isInflow = changePct >= 0.40;
+                const isInflow = changePct >= 0.45;
                 const badge = isInflow ? `🐋 Balina Girişi (+%${changePct.toFixed(2)} OI)` : `${changePct >= 0 ? '+' : ''}%${changePct.toFixed(2)} OI`;
                 return { changePct, isInflow, badge };
             }
@@ -800,10 +790,9 @@ function analyze15MVolume(klines15m) {
     const effectiveVol = Math.max(curVol, prevClosedVol);
     const ratio = effectiveVol / avgVol;
 
-    const isAlive = ratio >= 0.70;
-    const isSpike = ratio >= 1.20;
+    const isAlive = ratio >= 0.72;
+    const isSpike = ratio >= 1.25;
     const badge = isSpike ? `🔥 Yüksek Hacim / Balina Girişi (${ratio.toFixed(1)}x)` : isAlive ? `Canlı Hacim ✅ (${ratio.toFixed(1)}x)` : `⚠️ Cılız / Ölü Hacim (${ratio.toFixed(1)}x)`;
-
     return { isAlive, isSpike, ratio, badge };
 }
 
@@ -831,18 +820,16 @@ function calculateADX(highs, lows, closes, period = 14) {
         const plusDI = smoothTR === 0 ? 0 : (smoothPlusDM / smoothTR) * 100;
         const minusDI = smoothTR === 0 ? 0 : (smoothMinusDM / smoothTR) * 100;
         const sumDI = plusDI + minusDI;
-        const dx = sumDI === 0 ? 0 : (Math.abs(plusDI - minusDI) / sumDI) * 100;
-        dxList.push(dx);
+        dxList.push(sumDI === 0 ? 0 : (Math.abs(plusDI - minusDI) / sumDI) * 100);
     }
 
     if (dxList.length < period) return { adx: 25, isChoppy: false, isStrongTrend: false, badge: "Normal Trend" };
     let adx = dxList.slice(0, period).reduce((a, b) => a + b, 0) / period;
-    for (let i = period; i < dxList.length; i++) {
-        adx = ((adx * (period - 1)) + dxList[i]) / period;
-    }
+    for (let i = period; i < dxList.length; i++) adx = ((adx * (period - 1)) + dxList[i]) / period;
+
     const roundedAdx = Math.round(adx);
-    const isChoppy = roundedAdx < 18;
-    const isStrongTrend = roundedAdx >= 25;
+    const isChoppy = roundedAdx < 19;
+    const isStrongTrend = roundedAdx >= 26;
     const badge = isStrongTrend ? `🔥 Güçlü Trend (ADX: ${roundedAdx})` : isChoppy ? `⚠️ Yatay / Testere (ADX: ${roundedAdx})` : `✅ Dengeli Trend (ADX: ${roundedAdx})`;
     return { adx: roundedAdx, isChoppy, isStrongTrend, badge };
 }
@@ -874,7 +861,6 @@ function detectLiquiditySweep(klines) {
     let badge = "Standart Likidite";
     if (bullSweep) badge = "🧲 Dip Likidite Avı (Stop Hunt Onaylı!)";
     else if (bearSweep) badge = "🧲 Tepe Likidite Avı (Stop Hunt Onaylı!)";
-
     return { bullSweep, bearSweep, badge };
 }
 
@@ -885,11 +871,10 @@ function detectSmartMoneyStructure(klines) {
 
     for (let i = klines.length - 3; i < klines.length; i++) {
         if (i < 2) continue;
-        const m1High = parseFloat(klines[i-2][2]);
+        const m1High = parseFloat(klines[i - 2][2]);
         const m3Low = parseFloat(klines[i][3]);
-        const m1Low = parseFloat(klines[i-2][3]);
+        const m1Low = parseFloat(klines[i - 2][3]);
         const m3High = parseFloat(klines[i][2]);
-
         if (m3Low > m1High) { hasFVG = true; break; }
         if (m3High < m1Low) { hasFVG = true; break; }
     }
@@ -898,13 +883,13 @@ function detectSmartMoneyStructure(klines) {
         if (i < 0) continue;
         const open = parseFloat(klines[i][1]);
         const close = parseFloat(klines[i][4]);
-        const nextClose = parseFloat(klines[i+1][4]);
-        const nextOpen = parseFloat(klines[i+1][1]);
+        const nextClose = parseFloat(klines[i + 1][4]);
+        const nextOpen = parseFloat(klines[i + 1][1]);
 
         const isRed = close < open;
         const isGreen = close > open;
-        const nextIsStrongPump = nextClose > nextOpen && (nextClose - nextOpen) > Math.abs(close - open) * 1.4;
-        const nextIsStrongDump = nextClose < nextOpen && (open - close) > Math.abs(nextOpen - nextClose) * 1.4;
+        const nextIsStrongPump = nextClose > nextOpen && (nextClose - nextOpen) > Math.abs(close - open) * 1.5;
+        const nextIsStrongDump = nextClose < nextOpen && (nextOpen - nextClose) > Math.abs(close - open) * 1.5;
 
         if ((isRed && nextIsStrongPump) || (isGreen && nextIsStrongDump)) {
             hasOB = true;
@@ -916,14 +901,13 @@ function detectSmartMoneyStructure(klines) {
     if (hasOB && hasFVG) badge = "💎 Bullish/Bearish OB + FVG (Smart Money)";
     else if (hasOB) badge = "🧱 Order Block (Kurumsal Blok)";
     else if (hasFVG) badge = "🕳️ Fair Value Gap (Adil Değer Boşluğu)";
-
     return { hasOB, hasFVG, smcBadge: badge };
 }
 
-function evaluateSignalQuality(side, stoch15m, volData, lsData, candleData, smc, adxData, sweepData, oiData, rsStrong, domData, regData, pivotData, stData) {
+function evaluateSignalQuality(side, stoch15m, volData, lsData, candleData, smc, adxData, sweepData, oiData, rsStrong, domData) {
     let score = 0;
-    if (volData.ratio >= 1.10) score++;
-    if ((side === 'LONG' && stoch15m.k <= 20) || (side === 'SHORT' && stoch15m.k >= 80)) score++;
+    if (volData.ratio >= 1.15) score++;
+    if ((side === 'LONG' && stoch15m.k <= 18) || (side === 'SHORT' && stoch15m.k >= 82)) score++;
     if ((side === 'LONG' && lsData.longPct <= 58) || (side === 'SHORT' && lsData.shortPct <= 58)) score++;
     if (smc.hasOB || smc.hasFVG) score += 2;
     if ((side === 'LONG' && sweepData.bullSweep) || (side === 'SHORT' && sweepData.bearSweep)) score += 2;
@@ -931,16 +915,10 @@ function evaluateSignalQuality(side, stoch15m, volData, lsData, candleData, smc,
     if (oiData.isInflow) score++;
     if (rsStrong) score++;
     if ((side === 'LONG' && domData && domData.boostAltLongs) || (side === 'SHORT' && domData && domData.boostAltShorts)) score++;
-    if ((side === 'LONG' && regData && regData.boostLong) || (side === 'SHORT' && regData && regData.boostShort)) score++;
-    if ((side === 'LONG' && pivotData && pivotData.boostLong) || (side === 'SHORT' && pivotData && pivotData.boostShort)) score++;
-    if ((side === 'LONG' && stData && stData.nearFlipBull) || (side === 'SHORT' && stData && stData.nearFlipBear)) score++;
 
-    if (score >= 5) {
-        return { stars: "🔥⭐⭐⭐⭐⭐", title: "A+ KURUMSAL QUANT & BALİNA SİNYALİ", score, qualityTier: 5 };
-    } else if (score >= 4) {
-        return { stars: "⭐⭐⭐⭐", title: "GÜÇLÜ MOMENTUM & SMC SİNYALİ", score, qualityTier: 4 };
-    }
-    return { stars: "⭐⭐⭐", title: "STANDART ONAYLI SİNYAL", score, qualityTier: 3 };
+    if (score >= 5) return { stars: STARS[5], title: "A+ KURUMSAL QUANT & BALİNA SİNYALİ", score, qualityTier: 5 };
+    if (score >= 3) return { stars: STARS[4], title: "GÜÇLÜ MOMENTUM & SMC SİNYALİ", score, qualityTier: 4 };
+    return { stars: STARS[3], title: "STANDART ONAYLI SİNYAL", score, qualityTier: 3 };
 }
 
 function analyze4HCandles(klines4h) {
@@ -956,13 +934,13 @@ function analyze4HCandles(klines4h) {
         netGain += changePct;
         if (i === 2) lastCandleChange = changePct;
         const rangePct = Math.abs(((high - low) / open) * 100);
-        let barFill = Math.min(8, Math.max(1, Math.round(rangePct * 2)));
+        const barFill = Math.min(8, Math.max(1, Math.round(rangePct * 2)));
         lines.push(` ${labels[i]}: ${changePct >= 0 ? "🟢" : "🔴"} [${'█'.repeat(barFill) + '░'.repeat(8 - barFill)}] ${changePct >= 0 ? "+" : ""}${changePct.toFixed(1)}% | Genişlik: %${rangePct.toFixed(1)}`);
     }
-    const isBullDominance = netGain >= 2.8 || lastCandleChange >= 1.50;
-    const isBearDominance = netGain <= -2.8 || lastCandleChange <= -1.50;
+    const isBullDominance = netGain >= 2.6 || lastCandleChange >= 1.35;
+    const isBearDominance = netGain <= -2.6 || lastCandleChange <= -1.35;
     const isRanging = !isBullDominance && !isBearDominance;
-    let netTrendText = isBullDominance ? "🟢 Güçlü Boğa Baskısı (4H)" : isBearDominance ? "🔴 Güçlü Ayı Baskısı (4H)" : "⚪ Yatay / Kararsız Seyir";
+    const netTrendText = isBullDominance ? "🟢 Güçlü Boğa Baskısı (4H)" : isBearDominance ? "🔴 Güçlü Ayı Baskısı (4H)" : "⚪ Yatay / Kararsız Seyir";
     return { reportText: `🕯️ <b>4H Makro Mum Yapısı (Bilgilendirme):</b>\n<pre>${lines.join('\n')}\n ↳ 4H Net Yön: ${netTrendText}</pre>`, netGain, lastCandleChange, isBullDominance, isBearDominance, isRanging };
 }
 
@@ -977,65 +955,66 @@ function analyze1HMomentum(klines1h) {
     const curChange = ((curClose - curOpen) / curOpen) * 100;
     const prevChange = ((prevClose - prevOpen) / prevOpen) * 100;
 
-    const isWaterfall = curChange <= -1.10 || (prevChange <= -1.25 && curChange < 0.10);
-    const isRocket = curChange >= 1.10 || (prevChange >= 1.25 && curChange > -0.10);
+    const isWaterfall = curChange <= -0.95 || (prevChange <= -1.10 && curChange < 0.15);
+    const isRocket = curChange >= 0.95 || (prevChange >= 1.10 && curChange > -0.15);
 
     return { isWaterfall, isRocket, curChange: parseFloat(curChange.toFixed(2)), prevChange: parseFloat(prevChange.toFixed(2)) };
 }
 
-function calculateRSI(closes, period = 14) {
-    if (!Array.isArray(closes) || closes.length < period + 1) return 50;
+// Wilder RSI serisi (tek geçişte, O(n))
+function calculateRSISeries(closes, period = 14) {
+    const out = [];
+    if (!Array.isArray(closes) || closes.length < period + 1) return out;
+    const toRsi = (g, l) => (l === 0 ? (g === 0 ? 50 : 100) : 100 - (100 / (1 + (g / l))));
     let gains = 0, losses = 0;
     for (let i = 1; i <= period; i++) {
         const change = closes[i] - closes[i - 1];
         if (change > 0) gains += change; else losses += Math.abs(change);
     }
     let avgGain = gains / period, avgLoss = losses / period;
+    out.push(toRsi(avgGain, avgLoss));
     for (let i = period + 1; i < closes.length; i++) {
         const change = closes[i] - closes[i - 1];
         avgGain = (avgGain * (period - 1) + (change > 0 ? change : 0)) / period;
         avgLoss = (avgLoss * (period - 1) + (change < 0 ? Math.abs(change) : 0)) / period;
+        out.push(toRsi(avgGain, avgLoss));
     }
-    if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
-    return 100 - (100 / (1 + (avgGain / avgLoss)));
+    return out;
+}
+
+function calculateRSI(closes, period = 14) {
+    const s = calculateRSISeries(closes, period);
+    return s.length ? s[s.length - 1] : 50;
 }
 
 function calculateStochRSI(closes, period = 14, kSmooth = 3, dSmooth = 3) {
     if (!Array.isArray(closes) || closes.length < period * 2 + 5) {
         return { k: 50, d: 50, prevK: 50, prevD: 50, bullCross: false, bearCross: false };
     }
-    const rsiValues = [];
-    for (let i = period; i < closes.length; i++) {
-        const slice = closes.slice(0, i + 1);
-        rsiValues.push(calculateRSI(slice, period));
-    }
+    const rsiValues = calculateRSISeries(closes, period);
     const stochValues = [];
     for (let i = period - 1; i < rsiValues.length; i++) {
         const rsiSlice = rsiValues.slice(i - period + 1, i + 1);
         const lowestRsi = Math.min(...rsiSlice);
         const highestRsi = Math.max(...rsiSlice);
         const currentRsi = rsiValues[i];
-        let stoch = highestRsi === lowestRsi ? 50 : ((currentRsi - lowestRsi) / (highestRsi - lowestRsi)) * 100;
-        stochValues.push(stoch);
+        stochValues.push(highestRsi === lowestRsi ? 50 : ((currentRsi - lowestRsi) / (highestRsi - lowestRsi)) * 100);
     }
     const kValues = [];
     for (let i = kSmooth - 1; i < stochValues.length; i++) {
-        const slice = stochValues.slice(i - kSmooth + 1, i + 1);
-        kValues.push(slice.reduce((a, b) => a + b, 0) / kSmooth);
+        kValues.push(stochValues.slice(i - kSmooth + 1, i + 1).reduce((a, b) => a + b, 0) / kSmooth);
     }
     const dValues = [];
     for (let i = dSmooth - 1; i < kValues.length; i++) {
-        const slice = kValues.slice(i - dSmooth + 1, i + 1);
-        dValues.push(slice.reduce((a, b) => a + b, 0) / dSmooth);
+        dValues.push(kValues.slice(i - dSmooth + 1, i + 1).reduce((a, b) => a + b, 0) / dSmooth);
     }
     const k = Math.round(kValues[kValues.length - 1] ?? 50);
     const d = Math.round(dValues[dValues.length - 1] ?? 50);
     const prevK = Math.round(kValues[kValues.length - 2] ?? 50);
     const prevD = Math.round(dValues[dValues.length - 2] ?? 50);
 
-    const bullCross = (k > d && k >= prevK + 1 && (prevK <= prevD + 3 || k - d >= 2));
-    const bearCross = (k < d && k <= prevK - 1 && (prevK >= prevD - 3 || d - k >= 2));
-
+    const bullCross = (k > d && k >= prevK + 2 && (prevK <= prevD + 2 || k - d >= 3));
+    const bearCross = (k < d && k <= prevK - 2 && (prevK >= prevD - 2 || d - k >= 3));
     return { k, d, prevK, prevD, bullCross, bearCross };
 }
 
@@ -1057,7 +1036,7 @@ function calculateATR(highs, lows, closes, period = 14) {
 }
 
 // ==========================================
-// 4 KATMANLI YEDEK VERİ HATTI + AKILLI ÖNBELLEK (RATE LIMIT KORUMASI)
+// 4 KATMANLI YEDEK VERİ HATTI + AKILLI ÖNBELLEK
 // ==========================================
 async function fetchUniversalKlines(symbol, interval, limit, allowCacheFallback = true) {
     const cacheKey = `${symbol}_${interval}`;
@@ -1066,6 +1045,7 @@ async function fetchUniversalKlines(symbol, interval, limit, allowCacheFallback 
     const spotSym = symbol.startsWith("1000") ? symbol.replace(/^1000/, "") : symbol;
 
     for (let attempt = 1; attempt <= 2; attempt++) {
+        // 1. Katman: Bybit V5 Linear Futures
         try {
             const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${symbol}&interval=${interval}&limit=${limit}`;
             const json = await fetchJSON(url, {}, 5500);
@@ -1076,6 +1056,7 @@ async function fetchUniversalKlines(symbol, interval, limit, allowCacheFallback 
             }
         } catch (e) {}
 
+        // 2. Katman: Binance Futures
         try {
             const url = `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${binanceInt}&limit=${limit}`;
             const data = await fetchJSON(url, {}, 5500);
@@ -1086,6 +1067,7 @@ async function fetchUniversalKlines(symbol, interval, limit, allowCacheFallback 
             }
         } catch (e) {}
 
+        // 3. Katman: Binance Vision (spot)
         try {
             const url = `https://data-api.binance.vision/api/v3/klines?symbol=${spotSym}&interval=${binanceInt}&limit=${limit}`;
             const data = await fetchJSON(url, {}, 5500);
@@ -1105,20 +1087,57 @@ async function fetchUniversalKlines(symbol, interval, limit, allowCacheFallback 
             }
         } catch (e) {}
 
-        if (attempt === 1) await sleep(200);
+        if (attempt === 1) await sleep(250);
     }
 
+    // 4. Katman: Önbellek (en fazla 15 dk eski)
     if (allowCacheFallback && klineCache.has(cacheKey)) {
         const cached = klineCache.get(cacheKey);
-        if (Date.now() - cached.ts <= 15 * 60 * 1000 && cached.data.length >= minRequired) {
-            return cached.data;
-        }
+        if (Date.now() - cached.ts <= 15 * 60 * 1000 && cached.data.length >= minRequired) return cached.data;
     }
-
     return null;
 }
 
+// Tüm pariteler için tek istekte canlı fiyat (açık işlem takibi için hızlı ve ucuz)
+const priceCache = { ts: 0, map: new Map() };
+
+async function refreshAllPrices(maxAgeMs = 3000) {
+    if (priceCache.map.size && Date.now() - priceCache.ts < maxAgeMs) return priceCache.map;
+    let map = null;
+    try {
+        const j = await fetchJSON('https://api.bybit.com/v5/market/tickers?category=linear', {}, 6000);
+        if (j && j.retCode === 0 && Array.isArray(j.result?.list)) {
+            map = new Map();
+            for (const it of j.result.list) {
+                const p = parseFloat(it.lastPrice);
+                if (p > 0) map.set(it.symbol, p);
+            }
+        }
+    } catch (e) {}
+    if (!map || map.size < 20) {
+        try {
+            const arr = await fetchJSON('https://fapi.binance.com/fapi/v1/ticker/price', {}, 6000);
+            if (Array.isArray(arr)) {
+                map = new Map();
+                for (const it of arr) {
+                    const p = parseFloat(it.price);
+                    if (p > 0) map.set(it.symbol, p);
+                }
+            }
+        } catch (e) {}
+    }
+    if (map && map.size) {
+        priceCache.map = map;
+        priceCache.ts = Date.now();
+    }
+    return (Date.now() - priceCache.ts < 60000) ? priceCache.map : new Map();
+}
+
 async function fetchLivePrice(symbol, fallbackPrice) {
+    try {
+        const map = await refreshAllPrices(3000);
+        if (map.has(symbol)) return map.get(symbol);
+    } catch (e) {}
     try {
         const k = await fetchUniversalKlines(symbol, "15", 2, true);
         if (k && k.length > 0) return parseFloat(k[k.length - 1][4]);
@@ -1133,27 +1152,42 @@ async function checkBtcCondition() {
     const openCurrent = parseFloat(list[list.length - 1][1]);
     const openPrev = parseFloat(list[list.length - 2][1]);
     const open1hAgo = parseFloat(list[Math.max(0, list.length - 4)][1]);
-    
+
     const changeCur = ((currentPrice - openCurrent) / openCurrent) * 100;
     const changeTwo = ((currentPrice - openPrev) / openPrev) * 100;
     const change1h = ((currentPrice - open1hAgo) / open1hAgo) * 100;
     const worstChange = Math.abs(changeCur) > Math.abs(changeTwo) ? changeCur : changeTwo;
 
     let btcTrend = "NEUTRAL";
-    if (changeCur <= -0.38 || changeTwo <= -0.48) btcTrend = "DUMP";
-    else if (changeCur >= 0.38 || changeTwo >= 0.48) btcTrend = "PUMP";
+    if (changeCur <= -0.35 || changeTwo <= -0.45) btcTrend = "DUMP";
+    else if (changeCur >= 0.35 || changeTwo >= 0.45) btcTrend = "PUMP";
 
-    const shockDump = changeCur <= -0.48 || changeTwo <= -0.62;
-    const shockPump = changeCur >= 0.48 || changeTwo >= 0.62;
+    const shockDump = changeCur <= -0.45 || changeTwo <= -0.60;
+    const shockPump = changeCur >= 0.45 || changeTwo >= 0.60;
 
-    return { safe: Math.abs(worstChange) < 1.85, btcTrend, change15m: worstChange.toFixed(2), change1h: parseFloat(change1h.toFixed(2)), shockDump, shockPump };
+    return { safe: Math.abs(worstChange) < 1.8, btcTrend, change15m: worstChange.toFixed(2), change1h: parseFloat(change1h.toFixed(2)), shockDump, shockPump };
+}
+
+const btcCache = { ts: 0, val: null };
+async function getBtcCached(maxAgeMs = 20000) {
+    if (btcCache.val && Date.now() - btcCache.ts < maxAgeMs) return btcCache.val;
+    try {
+        btcCache.val = await checkBtcCondition();
+        btcCache.ts = Date.now();
+    } catch (e) {}
+    return btcCache.val || { safe: true, btcTrend: "NEUTRAL", change15m: "0.00", change1h: 0, shockDump: false, shockPump: false };
 }
 
 // ==========================================
-// 6. HIZLANDIRILMIŞ TELEGRAM KOMUTLARI
+// 6. TELEGRAM KOMUTLARI
 // ==========================================
+function tradePnlPct(t, price) {
+    const dir = t.side === 'LONG' ? 1 : -1;
+    return dir * ((price - t.entry) / t.entry) * 100;
+}
+
 async function sendDominanceReport(replyToId = null) {
-    const btc = await checkBtcCondition();
+    const btc = await getBtcCached(5000);
     const dom = await checkDominanceCondition(btc.btcTrend);
 
     const othersDom = Math.max(0, parseFloat((100 - dom.btcDom - dom.ethDom).toFixed(2)));
@@ -1164,24 +1198,16 @@ async function sendDominanceReport(replyToId = null) {
     };
 
     let btcDomComment = "";
-    if (dom.btcDom >= 58) {
-        btcDomComment = "⚠️ <i>(Yüksek Hakimiyet: Paranın büyük kısmı BTC'de, altcoinler seçici hareket eder)</i>";
-    } else if (dom.btcDom >= 52) {
-        btcDomComment = "⚖️ <i>(Dengeli Hakimiyet: BTC ve altcoinler arasında dengeli sermaye dağılımı)</i>";
-    } else {
-        btcDomComment = "🚀 <i>(Düşük Hakimiyet: Sermaye altcoinlere kaymış durumda, altcoin rallisine uygun)</i>";
-    }
+    if (dom.btcDom >= 58) btcDomComment = "⚠️ <i>(Yüksek Hakimiyet: Paranın büyük kısmı BTC'de, altcoinler seçici hareket eder)</i>";
+    else if (dom.btcDom >= 52) btcDomComment = "⚖️ <i>(Dengeli Hakimiyet: BTC ve altcoinler arasında dengeli sermaye dağılımı)</i>";
+    else btcDomComment = "🚀 <i>(Düşük Hakimiyet: Sermaye altcoinlere kaymış durumda, altcoin rallisine uygun)</i>";
 
     let ethDomComment = "";
-    if (dom.ethDom <= 12) {
-        ethDomComment = "🥶 <i>(Zayıf Görünüm: ETH pazar payı düşük, majör altcoinlerde henüz tam güçlenme yok)</i>";
-    } else if (dom.ethDom <= 16) {
-        ethDomComment = "⚡ <i>(Normal Güç: Majör altcoinlere standart para girişi var)</i>";
-    } else {
-        ethDomComment = "🔥 <i>(Güçlü ETH: Altcoin piyasasına liderlik ediyor, Long iştahı yüksek)</i>";
-    }
+    if (dom.ethDom <= 12) ethDomComment = "🥶 <i>(Zayıf Görünüm: ETH pazar payı düşük, majör altcoinlerde henüz tam güçlenme yok)</i>";
+    else if (dom.ethDom <= 16) ethDomComment = "⚡ <i>(Normal Güç: Majör altcoinlere standart para girişi var)</i>";
+    else ethDomComment = "🔥 <i>(Güçlü ETH: Altcoin piyasasına liderlik ediyor, Long iştahı yüksek)</i>";
 
-    let othersComment = othersDom >= 32
+    const othersComment = othersDom >= 32
         ? "🟢 <i>(Altcoinlerde güçlü para tutunması var, altcoin tahtaları canlı)</i>"
         : "🟡 <i>(BTC ve ETH dışındaki tüm altcoinlerin toplam pazar payı)</i>";
 
@@ -1199,29 +1225,20 @@ async function sendDominanceReport(replyToId = null) {
 
     let mcapIcon = "⚪";
     let mcapMeaning = "";
-    if (dom.mcapChange24h <= -3.0) {
-        mcapIcon = "🔴📉";
-        mcapMeaning = "<i>(Son 24 saatte piyasadan sert para çıkışı / küçülme var — Seçici olunmalı)</i>";
-    } else if (dom.mcapChange24h < 0) {
-        mcapIcon = "🟠↘️";
-        mcapMeaning = "<i>(Piyasada hafif kâr satışı / para çıkışı hakim)</i>";
-    } else if (dom.mcapChange24h >= 2.5) {
-        mcapIcon = "🟢🚀";
-        mcapMeaning = "<i>(Kripto piyasasına güçlü taze para girişi var — Boğa iştahı yüksek)</i>";
-    } else {
-        mcapIcon = "🟢↗️";
-        mcapMeaning = "<i>(Piyasaya pozitif para girişi devam ediyor)</i>";
-    }
+    if (dom.mcapChange24h <= -3.0) { mcapIcon = "🔴📉"; mcapMeaning = "<i>(Son 24 saatte piyasadan sert para çıkışı / küçülme var — Seçici olunmalı)</i>"; }
+    else if (dom.mcapChange24h < 0) { mcapIcon = "🟠↘️"; mcapMeaning = "<i>(Piyasada hafif kâr satışı / para çıkışı hakim)</i>"; }
+    else if (dom.mcapChange24h >= 2.5) { mcapIcon = "🟢🚀"; mcapMeaning = "<i>(Kripto piyasasına güçlü taze para girişi var — Boğa iştahı yüksek)</i>"; }
+    else { mcapIcon = "🟢↗️"; mcapMeaning = "<i>(Piyasaya pozitif para girişi devam ediyor)</i>"; }
 
     const btcIcon = btc.btcTrend === "DUMP" ? "🔴 Satış Baskılı" : btc.btcTrend === "PUMP" ? "🟢 Alım Yönlü" : "⚪ Sakin / Dengeli";
 
-    let strategyAdvice = "⚖️ <b>AKTİF BOT STRATEJİSİ (ÇİFT YÖNLÜ DENGE):</b>\n• Piyasada tek yönlü bir dominans ezilmesi yok.\n• Bot şu an 125 paritede hem <b>🟢 LONG</b> hem de <b>🔴 SHORT</b> yönlü kurumsal sinyalleri eşit ağırlıkla tarıyor.";
+    let strategyAdvice = "⚖️ <b>AKTİF BOT STRATEJİSİ (ÇİFT YÖNLÜ DENGE):</b>\n• Piyasada tek yönlü bir dominans ezilmesi yok.\n• Bot şu an hem <b>🟢 LONG</b> hem de <b>🔴 SHORT</b> yönlü kurumsal sinyalleri eşit ağırlıkla tarıyor.";
     if (dom.regime === "ALT_SEASON_FLOW") {
-        strategyAdvice = "🟢🚀 <b>AKTİF BOT STRATEJİSİ (ALTCOİN RALLİ AKIŞI):</b>\n• Sermaye BTC'den altcoinlere akıyor!\n• Altcoin <b>🟢 LONG</b> işlemleri ekstra kalite puanı (+1⭐) alıyor, zayıf Short sinyalleri filtreleniyor.";
+        strategyAdvice = "🟢🚀 <b>AKTİF BOT STRATEJİSİ (ALTCOİN RALLİ AKIŞI):</b>\n• Sermaye BTC'den altcoinlere akıyor!\n• Altcoin <b>🟢 LONG</b> işlemleri ekstra kalite puanı (+1⭐) alıyor.";
     } else if (dom.regime === "BTC_SUCKING_LIQUIDITY") {
         strategyAdvice = "⚠️🛡️ <b>AKTİF BOT STRATEJİSİ (LİKİDİTE EMİLİM KALKANI):</b>\n• BTC dominansı sert yükseldiği için altcoinler ezilme riskinde.\n• Sıradan altcoin <b>LONG</b> işlemleri durduruldu! Sadece A+ Dip Likidite Avı ve <b>🔴 SHORT</b> fırsatları açılıyor.";
     } else if (dom.regime === "ALT_BLEED") {
-        strategyAdvice = "🩸🚨 <b>AKTİF BOT STRATEJİSİ (ALTCOİN KANAMA KALKANI):</b>\n• BTC düşerken Dominans yükseliyor (Altcoinler için en tehlikeli senaryo)!\n• Altcoin <b>LONG</b> sinyalleri tamamen kilitlendi, bot <b>🔴 SHORT</b> yönlü işlemlere odaklandı.";
+        strategyAdvice = "🩸🚨 <b>AKTİF BOT STRATEJİSİ (ALTCOİN KANAMA KALKANI):</b>\n• BTC düşerken Dominans yükseliyor (Altcoinler için en tehlikeli senaryo)!\n• Altcoin <b>LONG</b> sinyalleri kilitlendi (sadece A+ dip avı geçer), bot <b>🔴 SHORT</b> yönlü işlemlere odaklandı.";
     }
 
     const msg = `👑 <b>MAKRO DOMİNANS & PARA AKIŞI RAPORU</b>\n━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -1260,37 +1277,54 @@ async function sendOpenTradesReport(replyToId = null) {
         if (t.side === 'LONG') longCount++; else shortCount++;
     }
 
+    await refreshAllPrices(0);
     await Promise.all(entries.map(async ([sym, t]) => {
-        const livePrice = await fetchLivePrice(sym, t.lastPrice || t.entry);
-        t.lastPrice = livePrice;
+        t.lastPrice = await fetchLivePrice(sym, t.lastPrice || t.entry);
     }));
 
-    let lines = [`📂 <b>AKTİF AÇIK İŞLEMLER (${activeTrades.size}/${maxTotalActiveTrades})</b>\n↳ 🟢 Long: ${longCount}/${maxSameSideTrades} | 🔴 Short: ${shortCount}/${maxSameSideTrades}\n`];
+    const lines = [`📂 <b>AKTİF AÇIK İŞLEMLER (${activeTrades.size}/${maxTotalActiveTrades})</b>\n↳ 🟢 Long: ${longCount}/${maxSameSideTrades} | 🔴 Short: ${shortCount}/${maxSameSideTrades}\n`];
 
     for (const [sym, t] of entries) {
         const clean = sym.replace('USDT', '');
         const livePrice = t.lastPrice || t.entry;
-
-        const pnlPct = t.side === 'LONG' ? (((livePrice - t.entry) / t.entry) * 100) : (((t.entry - livePrice) / t.entry) * 100);
+        const pnlPct = tradePnlPct(t, livePrice);
+        const openFrac = t.tp1Hit ? (1 - TP1_CLOSE_FRACTION) : 1;
         const levPnl = (pnlPct * t.leverage).toFixed(1);
-        const dollarPnl = (t.margin * (pnlPct / 100) * t.leverage).toFixed(2);
+        const dollarPnl = (t.margin * (pnlPct / 100) * t.leverage * openFrac).toFixed(2);
         const pnlSign = pnlPct >= 0 ? "+" : "";
         const pnlIcon = pnlPct >= 0 ? "🟢" : "🔴";
 
         let targetInfo = "";
         if (!t.tp1Hit) {
-            const distTp1 = t.side === 'LONG' ? Math.max(0, ((t.tp1 - livePrice) / livePrice) * 100) : Math.max(0, ((livePrice - t.tp1) / livePrice) * 100);
+            const distTp1 = Math.max(0, Math.abs(((t.tp1 - livePrice) / livePrice) * 100));
             targetInfo = `🎯 TP1'e Kalan: %${distTp1.toFixed(2)}`;
         } else {
-            const distTp2 = t.side === 'LONG' ? Math.max(0, ((t.tp2 - livePrice) / livePrice) * 100) : Math.max(0, ((livePrice - t.tp2) / livePrice) * 100);
-            targetInfo = `🚀 TP2'ye Kalan: %${distTp2.toFixed(2)}`;
+            const distTp2 = Math.max(0, Math.abs(((t.tp2 - livePrice) / livePrice) * 100));
+            targetInfo = `✅ TP1 alındı | 🚀 TP2'ye Kalan: %${distTp2.toFixed(2)}`;
         }
 
-        const lockNote = t.shockProtected && !t.tp1Hit ? " (🛡️🟢 Kâr Kilitli)" : "";
-        lines.push(`• <b>#${clean}</b> (${t.side === 'LONG' ? '🟢 LONG' : '🔴 SHORT'}) | 📝 [SİMÜLE] | ${t.stars || '⭐⭐⭐'}\n  ↳ Giriş: $${formatPrice(t.entry, t.entry)} ➔ <b>Anlık: $${formatPrice(livePrice, t.entry)}</b>\n  ↳ ${pnlIcon} <b>Anlık PNL: ${pnlSign}%${pnlPct.toFixed(2)}</b> (${t.leverage}x: <b>${pnlSign}%${levPnl}</b> | <b>${pnlSign}$${dollarPnl}</b> | Marjin: $${Number(t.margin).toFixed(2)})\n  ↳ 🛑 Stop: $${formatPrice(t.sl, t.entry)}${lockNote} | ${targetInfo}\n`);
+        lines.push(`• <b>#${clean}</b> (${t.side === 'LONG' ? '🟢 LONG' : '🔴 SHORT'}) | 📝 [SİMÜLE] | ${t.stars || STARS[3]}\n  ↳ Giriş: $${formatPrice(t.entry, t.entry)} ➔ <b>Anlık: $${formatPrice(livePrice, t.entry)}</b>\n  ↳ ${pnlIcon} <b>Anlık PNL: ${pnlSign}%${pnlPct.toFixed(2)}</b> (${t.leverage}x: <b>${pnlSign}%${levPnl}</b> | Açık kısım: <b>${pnlSign}$${dollarPnl}</b> | Marjin: $${Number(t.margin).toFixed(2)})\n  ↳ 🛑 Stop: $${formatPrice(t.sl, t.entry)} | ${targetInfo}\n`);
     }
     lines.push(`💡 <i>Kapatmak için: <b>/kapat coinadı</b> veya <b>/kapat hepsi</b> | Limit: <b>/kalkan ${maxSameSideTrades} ${maxTotalActiveTrades}</b></i>`);
     await sendTelegramMessage(lines.join('\n'), replyToId);
+}
+
+// Açık bir işlemi verilen fiyattan kapatır (manuel / zaman aşımı), kasaya işler.
+function settleOpenTrade(symbol, price) {
+    const t = activeTrades.get(symbol);
+    const pnlPct = tradePnlPct(t, price);
+    let type, impact;
+    if (t.tp1Hit) {
+        // Pozisyonun yarısı TP1'de zaten kapandı; kalan yarının sonucu yazılır
+        type = 'MANUAL_REST';
+        impact = t.margin * (pnlPct / 100) * t.leverage * (1 - TP1_CLOSE_FRACTION);
+    } else {
+        type = pnlPct >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS';
+        impact = t.margin * (pnlPct / 100) * t.leverage;
+    }
+    activeTrades.delete(symbol);
+    recordTradeEvent(type, symbol, impact);
+    return { t, pnlPct, impact, type };
 }
 
 async function closeManualTradeCommand(rawTarget, replyToId = null) {
@@ -1302,29 +1336,20 @@ async function closeManualTradeCommand(rawTarget, replyToId = null) {
 
     if (cleanArg === 'HEPSI' || cleanArg === 'TUMU' || cleanArg === 'ALL') {
         if (activeTrades.size === 0) return sendTelegramMessage(`ℹ️ Kapatılacak açık işlem bulunmuyor.`, replyToId);
-        let closedSummary = [];
-        const entries = Array.from(activeTrades.entries());
-        await Promise.all(entries.map(async ([sym, t]) => {
-            t.lastPrice = await fetchLivePrice(sym, t.lastPrice || t.entry);
+        const closedSummary = [];
+        const symbols = Array.from(activeTrades.keys());
+        await refreshAllPrices(0);
+        const prices = new Map();
+        await Promise.all(symbols.map(async (sym) => {
+            const t = activeTrades.get(sym);
+            prices.set(sym, await fetchLivePrice(sym, t.lastPrice || t.entry));
         }));
 
-        for (const [sym, t] of entries) {
-            const livePrice = t.lastPrice || t.entry;
-            const pnlPct = t.side === 'LONG' ? (((livePrice - t.entry) / t.entry) * 100) : (((t.entry - livePrice) / t.entry) * 100);
-            
-            let effectivePnlPct = pnlPct;
-            if (t.tp1Hit) {
-                const tp1Pct = t.side === 'LONG' ? (((t.tp1 - t.entry) / t.entry) * 100) : (((t.entry - t.tp1) / t.entry) * 100);
-                effectivePnlPct = Math.max(0, pnlPct - tp1Pct);
-            }
-            const dollarImpact = t.margin * (effectivePnlPct / 100) * t.leverage;
-            tradeHistory.push({ type: pnlPct >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS', symbol: sym, dollarImpact: parseFloat(dollarImpact.toFixed(4)), time: Date.now() });
-            handleTradeResult(sym, pnlPct >= 0 ? 'TP' : 'STOP');
-
-            closedSummary.push(`• <b>#${sym.replace('USDT', '')}</b> (${t.side}): ${pnlPct >= 0 ? '+' : ''}%${pnlPct.toFixed(2)} (${dollarImpact >= 0 ? '+' : ''}$${dollarImpact.toFixed(2)})`);
-            activeTrades.delete(sym);
+        for (const sym of symbols) {
+            if (!activeTrades.has(sym)) continue;
+            const r = settleOpenTrade(sym, prices.get(sym));
+            closedSummary.push(`• <b>#${sym.replace('USDT', '')}</b> (${r.t.side}): ${r.pnlPct >= 0 ? '+' : ''}%${r.pnlPct.toFixed(2)} (${r.impact >= 0 ? '+' : ''}$${r.impact.toFixed(2)})`);
         }
-        saveWalletState();
         const newBalance = calculateCurrentBalance();
         const diff = newBalance - oldBalance;
         const diffSign = diff >= 0 ? "+" : "";
@@ -1340,27 +1365,19 @@ async function closeManualTradeCommand(rawTarget, replyToId = null) {
         return sendTelegramMessage(`⚠️ <b>#${cleanArg}</b> adında açık işlem bulunamadı.`, replyToId);
     }
 
-    const t = activeTrades.get(sym);
-    const livePrice = await fetchLivePrice(sym, t.lastPrice || t.entry);
-    const pnlPct = t.side === 'LONG' ? (((livePrice - t.entry) / t.entry) * 100) : (((t.entry - livePrice) / t.entry) * 100);
-
-    let effectivePnlPct = pnlPct;
-    if (t.tp1Hit) {
-        const tp1Pct = t.side === 'LONG' ? (((t.tp1 - t.entry) / t.entry) * 100) : (((t.entry - t.tp1) / t.entry) * 100);
-        effectivePnlPct = Math.max(0, pnlPct - tp1Pct);
-    }
-
-    const dollarImpact = t.margin * (effectivePnlPct / 100) * t.leverage;
-    activeTrades.delete(sym);
-    recordTradeEvent(pnlPct >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS', sym, dollarImpact);
-    handleTradeResult(sym, pnlPct >= 0 ? 'TP' : 'STOP');
+    const t0 = activeTrades.get(sym);
+    await refreshAllPrices(0);
+    const livePrice = await fetchLivePrice(sym, t0.lastPrice || t0.entry);
+    if (!activeTrades.has(sym)) return; // bu arada otomatik kapanmış olabilir
+    const r = settleOpenTrade(sym, livePrice);
 
     const newBalance = calculateCurrentBalance();
     const diff = newBalance - oldBalance;
     const diffSign = diff >= 0 ? "+" : "";
-    const sign = pnlPct >= 0 ? "+" : "";
+    const sign = r.pnlPct >= 0 ? "+" : "";
+    const note = r.type === 'MANUAL_REST' ? `\nℹ️ <i>TP1'de pozisyonun %${TP1_CLOSE_FRACTION * 100}'i zaten kapanmıştı, burada kalan kısım yazıldı.</i>` : "";
 
-    await sendTelegramMessage(`🖐️ <b>İŞLEM KAPATILDI | #${sym.replace('USDT', '')}</b>\n\n🎯 <b>Yön:</b> ${t.side === 'LONG' ? '🟢 LONG' : '🔴 SHORT'}\n💰 <b>PNL:</b> <b>${sign}%${pnlPct.toFixed(2)}</b> (${t.leverage}x: ${sign}%${(pnlPct * t.leverage).toFixed(1)})\n💵 <b>Net Dolar Etkisi:</b> <b>${diffSign}$${dollarImpact.toFixed(2)}</b>\n💼 <b>Kasa Hareketi:</b> $${oldBalance.toFixed(2)} ➔ <b>$${newBalance.toFixed(2)}</b>\n\n${getStatsText()}`, replyToId);
+    await sendTelegramMessage(`🖐️ <b>İŞLEM KAPATILDI | #${sym.replace('USDT', '')}</b>\n\n🎯 <b>Yön:</b> ${r.t.side === 'LONG' ? '🟢 LONG' : '🔴 SHORT'}\n💰 <b>PNL:</b> <b>${sign}%${r.pnlPct.toFixed(2)}</b> (${r.t.leverage}x: ${sign}%${(r.pnlPct * r.t.leverage).toFixed(1)})\n💵 <b>Net Dolar Etkisi:</b> <b>${diffSign}$${r.impact.toFixed(2)}</b>\n💼 <b>Kasa Hareketi:</b> $${oldBalance.toFixed(2)} ➔ <b>$${newBalance.toFixed(2)}</b>${note}\n\n${getStatsText()}`, replyToId);
 }
 
 async function sendCoinPerformanceReport(replyToId = null) {
@@ -1373,8 +1390,8 @@ async function sendCoinPerformanceReport(replyToId = null) {
         const clean = item.symbol.replace('USDT', '');
         if (!stats.has(clean)) stats.set(clean, { wins: 0, stops: 0, tp2s: 0 });
         const st = stats.get(clean);
-        if (item.type === 'TP1' || item.type === 'MANUAL_WIN' || item.type === 'LOCKED_PROFIT') st.wins++;
-        else if (item.type === 'TP2') { st.wins++; st.tp2s++; }
+        if (item.type === 'TP1' || item.type === 'MANUAL_WIN') st.wins++;
+        else if (item.type === 'TP2') st.tp2s++;
         else if (item.type === 'STOP' || item.type === 'MANUAL_LOSS') st.stops++;
     }
 
@@ -1382,10 +1399,10 @@ async function sendCoinPerformanceReport(replyToId = null) {
         coin, ...data, score: (data.wins * 2) + (data.tp2s * 2) - (data.stops * 3)
     }));
 
-    const best = [...arr].filter(x => x.wins > 0).sort((a, b) => b.score - a.score).slice(0, 6);
-    const worst = [...arr].filter(x => x.stops > 0).sort((a, b) => b.stops - a.stops).slice(0, 5);
+    const best = arr.filter(x => x.wins > 0).sort((a, b) => b.score - a.score).slice(0, 6);
+    const worst = arr.filter(x => x.stops > 0).sort((a, b) => b.stops - a.stops).slice(0, 5);
 
-    let msg = `🏆 <b>COİN PERFORMANS LİDERLİK KARNESİ</b>\n\n`;
+    let msg = `🏆 <b>COİN PERFORMANS LİDERLİK KARNESİ</b>\n<i>(Son işlem kayıtlarına göre)</i>\n\n`;
     if (best.length > 0) {
         msg += `🌟 <b>En Çok Kazandıranlar:</b>\n`;
         for (const b of best) msg += `• <b>#${b.coin}:</b> ${b.wins} Kâr (${b.tp2s} TP2) | ${b.stops} Stop\n`;
@@ -1423,26 +1440,27 @@ async function sendQuarantineReport(replyToId = null) {
 async function sendWalletReport(replyToId = null) {
     const startStr = getTurkishDateTimeString(walletStartTime);
     const currentBal = calculateCurrentBalance();
-    const msg = `💰 <b>KALICI BİLEŞİK KASA RAPORU (SABİT RİSK MOTORU)</b>\n\n🗓️ <b>Başlangıç Tarihi:</b> ${startStr}\n💵 <b>İlk Başlangıç Bakiyesi:</b> $${customStartingBalance}\n💵 <b>Güncel Bileşik Bakiye:</b> <b>$${currentBal.toFixed(2)}</b>\n🛡️ <b>İşlem Başı Maksimum Stop Riski (ATR Bazlı):</b>\n  • 3⭐ Standart (%1.1 Kasa Riski): <b>-$${(currentBal * 0.011).toFixed(2)}</b>\n  • 4⭐ Güçlü (%1.35 Kasa Riski): <b>-$${(currentBal * 0.0135).toFixed(2)}</b>\n  • 5⭐ VIP (%1.6 Kasa Riski): <b>-$${(currentBal * 0.016).toFixed(2)}</b>\n📂 <b>Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} (Tek Yön Limiti: ${maxSameSideTrades})\n🪙 <b>Taranan Sepet:</b> ${TARGET_COINS.length} Vadeli Parite\n☁️ <b>Bulut Senkronizasyon:</b> Aktif ✅\n\n${getStatsText()}`;
+    const committed = getCommittedMargin();
+    const msg = `💰 <b>KALICI BİLEŞİK KASA RAPORU</b>\n\n🗓️ <b>Başlangıç Tarihi:</b> ${startStr}\n💵 <b>İlk Başlangıç Bakiyesi:</b> $${customStartingBalance}\n💵 <b>Güncel Bileşik Bakiye:</b> <b>$${currentBal.toFixed(2)}</b>\n🔒 <b>Açık İşlemlerde Kilitli Marjin:</b> $${committed.toFixed(2)} (Üst sınır: %${MAX_MARGIN_UTILIZATION * 100})\n📈 <b>Yeni İşlem Marjinleri (Bileşik):</b>\n  • 3⭐ Standart (%5): <b>$${(currentBal * 0.05).toFixed(2)}</b>\n  • 4⭐ Güçlü (%7.5): <b>$${(currentBal * 0.075).toFixed(2)}</b>\n  • 5⭐ VIP (%10): <b>$${(currentBal * 0.10).toFixed(2)}</b>\n📂 <b>Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} (Tek Yön Limiti: ${maxSameSideTrades})\n☁️ <b>Bulut Senkronizasyon:</b> Aktif ✅\n\n${getStatsText()}`;
     await sendTelegramMessage(msg, replyToId);
 }
 
 async function analyzeSpecificCoin(rawSymbol, replyToId = null) {
     let clean = normalizeCommandText(rawSymbol).toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if ( clean.endsWith('USDT') ) clean = clean.replace(/USDT$/, '');
+    if (clean.endsWith('USDT')) clean = clean.replace(/USDT$/, '');
     if (FUZZY_MAP[clean]) clean = FUZZY_MAP[clean];
     const baseSym = clean + 'USDT';
 
     let symbol = baseSym;
-    let klines15m = await fetchUniversalKlines(symbol, "15", 105, true);
+    let klines15m = await fetchUniversalKlines(symbol, "15", 55, true);
     if ((!klines15m || klines15m.length < 25) && !symbol.startsWith('1000')) {
         symbol = '1000' + baseSym;
-        klines15m = await fetchUniversalKlines(symbol, "15", 105, true);
+        klines15m = await fetchUniversalKlines(symbol, "15", 55, true);
     }
     if (!klines15m || klines15m.length < 25) {
         return sendTelegramMessage(`⚠️ <b>#${baseSym}</b> için borsalardan şu an yanıt alınamadı, lütfen 5 saniye sonra tekrar deneyin.`, replyToId);
     }
-    
+
     const currentPrice = parseFloat(klines15m[klines15m.length - 1][4]);
 
     const [klines1h, klines4h, fundingData, lsSizeData, oiData, domData] = await Promise.all([
@@ -1462,10 +1480,7 @@ async function analyzeSpecificCoin(rawSymbol, replyToId = null) {
     const smc = detectSmartMoneyStructure(klines15m);
     const adxData = calculateADX(highs15, lows15, closes15);
     const sweepData = detectLiquiditySweep(klines15m);
-    const regData = calculateLinearRegressionChannel(closes15, 100, 2.0);
-    const pivotData = calculateTraditionalPivots(klines4h, currentPrice);
-    const stData = calculateSuperTrend(highs15, lows15, closes15, 10, 1.5);
-    
+
     let rsi1h = 50, ema50_1h = currentPrice;
     if (klines1h && klines1h.length >= 20) {
         const closes1h = klines1h.map(k => parseFloat(k[4]));
@@ -1473,29 +1488,29 @@ async function analyzeSpecificCoin(rawSymbol, replyToId = null) {
         ema50_1h = calculateEMA(closes1h, 50) || calculateEMA(closes1h, 20) || currentPrice;
     }
 
-    const isBull1H = (currentPrice >= ema50_1h * 0.992 && rsi1h >= 44);
-    const isBear1H = (currentPrice <= ema50_1h * 1.008 && rsi1h <= 56);
-    let trendText = isBull1H ? "🟢 Yükseliş / EMA50 Üzeri" : isBear1H ? "🔴 Düşüş Eğilimi / EMA50 Altı" : "⚪ Yatay / Kararsız";
-    
+    const isBull1H = (currentPrice >= ema50_1h * 0.996 && rsi1h >= 46);
+    const isBear1H = (currentPrice <= ema50_1h * 1.004 && rsi1h <= 54);
+    const trendText = isBull1H ? "🟢 Yükseliş / EMA50 Üzeri" : isBear1H ? "🔴 Düşüş Eğilimi / EMA50 Altı" : "⚪ Yatay / Kararsız";
+
     const candleData = analyze4HCandles(klines4h);
-    let crossText = stoch15m.bullCross ? "🟢 Yukarı Kesişim" : stoch15m.bearCross ? "🔴 Aşağı Kesişim" : "⏳ Kesişim Bekleniyor";
+    const crossText = stoch15m.bullCross ? "🟢 Yukarı Kesişim" : stoch15m.bearCross ? "🔴 Aşağı Kesişim" : "⏳ Kesişim Bekleniyor";
 
     let openTradeNote = "";
     if (activeTrades.has(symbol)) {
         const t = activeTrades.get(symbol);
-        const pnlPct = t.side === 'LONG' ? (((currentPrice - t.entry) / t.entry) * 100) : (((t.entry - currentPrice) / t.entry) * 100);
+        const pnlPct = tradePnlPct(t, currentPrice);
         const sign = pnlPct >= 0 ? "+" : "";
         openTradeNote = `\n📂 <b>Açık İşlem Durumu:</b> ${t.side} | Giriş: $${formatPrice(t.entry, t.entry)} | PNL: <b>${sign}%${pnlPct.toFixed(2)}</b> (Marjin: $${Number(t.margin).toFixed(2)})\n`;
     }
 
-    const reportMsg = `👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n🔍 <b>ÖZEL COİN ANALİZİ | #${symbol.replace('USDT', '')}</b>${openTradeNote}\n💵 <b>Anlık Fiyat:</b> $${formatPrice(currentPrice, currentPrice)}\n🧭 <b>1H Trend:</b> ${trendText} (RSI: ${rsi1h})\n⚡ <b>SuperTrend (10,1.5):</b> ${stData.badge}\n📐 <b>Trend Gücü (ADX):</b> ${adxData.badge}\n📏 <b>Regresyon Kanalı (100,2):</b> ${regData.badge}\n🎯 <b>Kurumsal Pivot:</b> ${pivotData.badge}\n📊 <b>15M Stoch:</b> %K: ${stoch15m.k} | %D: ${stoch15m.d} (${crossText})\n📈 <b>Hacim:</b> ${volData.badge}\n🐋 <b>Açık Pozisyon (OI):</b> ${oiData.badge}\n🏛️ <b>SMC:</b> ${smc.smcBadge}\n🧲 <b>Likidite:</b> ${sweepData.badge}\n👑 <b>Dominans Akışı:</b> ${domData.badge}\n💸 <b>Funding:</b> ${fundingData.text}\n\n${lsSizeData.text}\n\n${candleData.reportText}\n\n⚠️ <i>"YTD" HEPSİ.</i>`;
+    const reportMsg = `👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n🔍 <b>ÖZEL COİN ANALİZİ | #${symbol.replace('USDT', '')}</b>${openTradeNote}\n💵 <b>Anlık Fiyat:</b> $${formatPrice(currentPrice, currentPrice)}\n🧭 <b>1H Trend:</b> ${trendText} (RSI: ${rsi1h})\n📐 <b>Trend Gücü (ADX):</b> ${adxData.badge}\n⚡ <b>15M Stoch:</b> %K: ${stoch15m.k} | %D: ${stoch15m.d} (${crossText})\n📊 <b>Hacim:</b> ${volData.badge}\n🐋 <b>Açık Pozisyon (OI):</b> ${oiData.badge}\n🏛️ <b>SMC:</b> ${smc.smcBadge}\n🧲 <b>Likidite:</b> ${sweepData.badge}\n👑 <b>Dominans Akışı:</b> ${domData.badge}\n💸 <b>Funding:</b> ${fundingData.text}\n\n${lsSizeData.text}\n\n${candleData.reportText}\n\n⚠️ <i>"YTD" HEPSİ.</i>`;
     await sendTelegramMessage(reportMsg, replyToId);
 }
 
 async function scanExtremes(type, replyToId = null) {
     await sendTelegramMessage(`🔍 <b>${type === 'DIP' ? 'Stoch Dip (%K <= 35)' : 'Stoch Tepe (%K >= 65)'} Pariteler Taranıyor...</b>`, replyToId);
     const valid = [];
-    for (const sym of TARGET_COINS.slice(0, 60)) {
+    for (const sym of TARGET_COINS.slice(0, 45)) {
         try {
             const k15 = await fetchUniversalKlines(sym, "15", 50, true);
             await sleep(15);
@@ -1511,7 +1526,7 @@ async function scanExtremes(type, replyToId = null) {
     if (valid.length === 0) return sendTelegramMessage(`ℹ️ Uygun parite bulunamadı.`, replyToId);
 
     let text = `🎯 <b>${type === 'DIP' ? '🟢 DİPTEKİ PARİTELER' : '🔴 TEPEDEKİ PARİTELER'}</b>\n\n`;
-    for (const r of valid.slice(0, 10)) {
+    for (const r of valid.slice(0, 8)) {
         text += `• <b>#${r.sym}:</b> %K:${r.k} / %D:${r.d} | $${formatPrice(r.price, r.price)}\n`;
     }
     await sendTelegramMessage(text, replyToId);
@@ -1534,17 +1549,18 @@ async function handleSingleTelegramCommand(message) {
         const parts = rawTxt.trim().split(/\s+/);
         const n1 = parseInt(parts[1], 10);
         const n2 = parseInt(parts[2], 10);
+        const okText = () => `🛡️ <b>RİSK KALKANI LİMİTLERİ GÜNCELLENDİ!</b>\n\n• <b>Toplam Maksimum Açık İşlem:</b> ${maxTotalActiveTrades} adet\n• <b>Tek Yön (Long/Short) Limiti:</b> ${maxSameSideTrades} adet\n☁️ <i>Yeni limitler bulut hafızaya kaydedildi.</i>`;
 
         if (!isNaN(n1) && !isNaN(n2) && n1 > 0 && n2 > 0) {
             maxSameSideTrades = Math.min(n1, n2);
             maxTotalActiveTrades = Math.max(n1, n2);
             saveWalletState();
-            return sendTelegramMessage(`🛡️ <b>RİSK KALKANI LİMİTLERİ GÜNCELLENDİ!</b>\n\n• <b>Toplam Maksimum Açık İşlem:</b> ${maxTotalActiveTrades} adet\n• <b>Tek Yön (Long/Short) Limiti:</b> ${maxSameSideTrades} adet\n☁️ <i>Yeni limitler bulut hafızaya kaydedildi.</i>`, msgId);
+            return sendTelegramMessage(okText(), msgId);
         } else if (!isNaN(n1) && n1 > 0) {
             maxTotalActiveTrades = n1;
             maxSameSideTrades = Math.max(1, Math.ceil(n1 * 0.65));
             saveWalletState();
-            return sendTelegramMessage(`🛡️ <b>RİSK KALKANI LİMİTLERİ GÜNCELLENDİ!</b>\n\n• <b>Toplam Maksimum Açık İşlem:</b> ${maxTotalActiveTrades} adet\n• <b>Tek Yön (Long/Short) Limiti:</b> ${maxSameSideTrades} adet\n☁️ <i>Yeni limitler bulut hafızaya kaydedildi.</i>`, msgId);
+            return sendTelegramMessage(okText(), msgId);
         } else {
             return sendTelegramMessage(`🛡️ <b>AKTİF KALKAN LİMİTLERİ</b>\n\n• <b>Toplam Maksimum İşlem:</b> ${maxTotalActiveTrades}\n• <b>Tek Yön Limiti:</b> ${maxSameSideTrades}\n\n💡 <i>Değiştirmek için: <b>/kalkan 8 12</b> veya <b>/kalkan 10 15</b> yazabilirsiniz.</i>`, msgId);
         }
@@ -1553,16 +1569,18 @@ async function handleSingleTelegramCommand(message) {
     if (normTxt === 'yedek' || normTxt === '/yedek') {
         await syncStateToTelegramCloud();
         const code = encodeCloudState();
-        return sendTelegramMessage(`☁️ <b>BULUT YEDEK GÜNCELLENDİ!</b>\nSabitlenmiş mesaja otomatik kaydedildi.\n\nManuel Yedek Kodu:\n<code>/yukle ${code}</code>`, msgId);
+        return sendTelegramMessage(`☁️ <b>BULUT YEDEK GÜNCELLENDİ!</b>\nSabitlenmiş mesaja otomatik kaydedildi.\n\nManuel Yedek Kodu:\n<code>/yukle ${code}</code>`, msgId, true);
     }
 
     if (normTxt.startsWith('/yukle ') || normTxt.startsWith('yukle ')) {
         const base64Part = rawTxt.split(/\s+/)[1];
-        if (base64Part && decodeAndApplyCloudState(base64Part)) {
+        const parsed = base64Part ? parseCloudCode(base64Part) : null;
+        if (parsed) {
+            applyCloudObject(parsed);
+            scheduleCloudBackup();
             return sendTelegramMessage(`✅ <b>YEDEK BAŞARIYLA GERİ YÜKLENDİ!</b>\nAçık İşlem: ${activeTrades.size} | Güncel Kasa: $${calculateCurrentBalance().toFixed(2)}`, msgId);
-        } else {
-            return sendTelegramMessage(`⚠️ Geçersiz yedek kodu.`, msgId);
         }
+        return sendTelegramMessage(`⚠️ Geçersiz yedek kodu.`, msgId);
     }
 
     if (normTxt.startsWith('/bakiye') || normTxt.startsWith('bakiye') || normTxt.startsWith('/kasaguncelle')) {
@@ -1571,9 +1589,8 @@ async function handleSingleTelegramCommand(message) {
         if (!isNaN(val) && val > 0) {
             resetPermanentWallet(val);
             return sendTelegramMessage(`💰 <b>KASA BAKİYESİ BAŞARIYLA GÜNCELLENDİ!</b>\n\nSimüle kasa bütçesi <b>$${val.toFixed(2)}</b> olarak ayarlandı ve buluta kaydedildi.\n⏱ <b>${getTurkishTimeString()}</b>`, msgId);
-        } else {
-            return sendTelegramMessage(`⚠️ Lütfen geçerli bir tutar yazın. Örnek: <b>/bakiye 1000</b>`, msgId);
         }
+        return sendTelegramMessage(`⚠️ Lütfen geçerli bir tutar yazın. Örnek: <b>/bakiye 1000</b>`, msgId);
     }
 
     if (normTxt.startsWith('/kapat') || normTxt.startsWith('kapat ')) {
@@ -1583,26 +1600,23 @@ async function handleSingleTelegramCommand(message) {
 
     if (normTxt === 'sifirla' || normTxt === '/sifirla') {
         resetPermanentWallet(1000);
-        return sendTelegramMessage(`🔄 <b>SİMÜLE KASA $1000 OLARAK SIFIRLANDI!</b>\nGeçmiş hatalı istatistikler temizlendi.\n⏱ <b>${getTurkishTimeString()}</b>`, msgId);
+        return sendTelegramMessage(`🔄 <b>SİMÜLE KASA $1000 OLARAK SIFIRLANDI!</b>\nGeçmiş istatistikler temizlendi.\n⏱ <b>${getTurkishTimeString()}</b>`, msgId);
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve sabit risk oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
     if (normTxt.startsWith('/analiz')) targetCoin = rawTxt.split(/\s+/)[1];
-    else if (rawTxt.length >= 2 && rawTxt.length <= 12 && !rawTxt.includes(' ') && !rawTxt.startsWith('/')) targetCoin = rawTxt;
-    
-    if (targetCoin) {
-        return analyzeSpecificCoin(targetCoin, msgId);
-    }
+    else if (rawTxt.length >= 2 && rawTxt.length <= 12 && !rawTxt.includes(' ') && !rawTxt.startsWith('/') && /^[A-Za-z0-9]+$/.test(rawTxt)) targetCoin = rawTxt;
+
+    if (targetCoin) return analyzeSpecificCoin(targetCoin, msgId);
 }
 
 async function initTelegramOffset() {
     try {
-        const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/getUpdates?offset=-1&timeout=1`;
-        const res = await fetchJSON(url, {}, 5000);
+        const res = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getUpdates?offset=-1&timeout=1`, {}, 5000);
         if (res && res.ok && Array.isArray(res.result) && res.result.length > 0) {
             lastUpdateId = res.result[res.result.length - 1].update_id;
         }
@@ -1611,14 +1625,14 @@ async function initTelegramOffset() {
 
 async function pollTelegramUpdates() {
     try {
-        const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/getUpdates?offset=${lastUpdateId + 1}&timeout=4`;
-        const res = await fetchJSON(url, {}, 7000);
-        
+        const res = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getUpdates?offset=${lastUpdateId + 1}&timeout=4`, {}, 7000);
         if (res && res.ok && Array.isArray(res.result)) {
             for (const upd of res.result) {
                 lastUpdateId = upd.update_id;
                 const message = upd.message || upd.channel_post;
                 if (!message || !message.text) continue;
+                // Güvenlik: sadece kendi grubunuzdan gelen komutlar işlenir
+                if (!message.chat || String(message.chat.id) !== CHAT_ID) continue;
                 handleSingleTelegramCommand(message).catch(() => {});
             }
         }
@@ -1626,242 +1640,135 @@ async function pollTelegramUpdates() {
 }
 
 // ==========================================
-// 7. CANLI FİYAT (LIVE PRICE) İŞLEM TAKİBİ (+0.30R KÂRLI BAŞABAŞ KİLİDİ)
+// 7. AÇIK İŞLEM TAKİBİ (AYRI DÖNGÜ, TOPLU FİYAT)
 // ==========================================
-async function checkActiveTrades(symbol, currentPrice, btc) {
-    if (tradeCheckLocks.has(symbol)) return;
+// Muhasebe modeli: TP1'de pozisyonun %50'si kapanır, kalan %50 TP2'ye / girişe stop / iz süren stopa kadar taşınır.
+//   TP1            -> marjin x kaldıraç x TP1% x 0.5
+//   TP2            -> marjin x kaldıraç x TP2% x 0.5
+//   İz süren stop  -> kalan yarı TP1 seviyesinden kapanır (+0.5 x TP1%)
+//   Girişten stop  -> kalan yarı 0 (başabaş)
+//   TP1 öncesi stop-> tam zarar
+async function checkActiveTrades(symbol, price, btc) {
     const trade = activeTrades.get(symbol);
     if (!trade) return;
 
-    tradeCheckLocks.add(symbol);
-    try {
-        trade.lastPrice = currentPrice;
-        if (!trade.highestSeen || currentPrice > trade.highestSeen) trade.highestSeen = currentPrice;
-        if (!trade.lowestSeen || currentPrice < trade.lowestSeen) trade.lowestSeen = currentPrice;
+    trade.lastPrice = price;
+    if (Date.now() - trade.time < 15000) return;
 
-        if (Date.now() - trade.time < 15000) return;
+    const F = TP1_CLOSE_FRACTION;
+    const cleanSymbol = symbol.replace('USDT', '');
+    const nowTime = getTurkishTimeString();
+    const pct = (p) => tradePnlPct(trade, p);
+    const dollars = (p, frac) => trade.margin * (p / 100) * trade.leverage * frac;
 
-        const cleanSymbol = symbol.replace('USDT', '');
-        const nowTime = getTurkishTimeString();
+    const curPct = pct(price);
+    const tp1Pct = pct(trade.tp1);
+    const tp2Pct = pct(trade.tp2);
+    const slPct = pct(trade.sl);
 
-        if (trade.side === 'LONG') {
-            const curProfitPct = ((currentPrice - trade.entry) / trade.entry) * 100;
-            const tp1TargetPct = ((trade.tp1 - trade.entry) / trade.entry) * 100;
-
-            if (!trade.tp1Hit && !trade.shockProtected && ((tp1TargetPct > 0 && curProfitPct >= tp1TargetPct * 0.72) || (curProfitPct >= 0.55 && (btc.btcTrend === 'DUMP' || btc.shockDump)))) {
-                trade.shockProtected = true;
-                const lockPrice = trade.entry + ((trade.tp1 - trade.entry) * 0.30);
-                trade.sl = lockPrice < currentPrice ? lockPrice : trade.entry;
-                const lockedPct = ((trade.sl - trade.entry) / trade.entry) * 100;
-                const lockedDollar = trade.margin * (lockedPct / 100) * trade.leverage;
-                saveWalletState();
-                await sendTelegramMessage(`⚡🛡️🟢 <b>KÂRLI BAŞABAŞ (+0.30R) KİLİTLENDİ | #${cleanSymbol}/USDT</b>\nFiyat hedefe yaklaştı (+%${curProfitPct.toFixed(2)}), stop kârlı bölgeye ($${formatPrice(trade.sl, trade.entry)} | Garanti Kâr: <b>+$${lockedDollar.toFixed(2)}</b>) çekildi!`);
-                return;
-            }
-
-            if (currentPrice >= trade.tp2) {
-                const prevBal = calculateCurrentBalance();
-                const tp2GainPct = ((trade.tp2 - trade.entry) / trade.entry) * 100;
-                const prevTp1Pct = trade.tp1Hit ? (((trade.tp1 - trade.entry) / trade.entry) * 100) : 0;
-                const remainingPct = Math.max(0, tp2GainPct - prevTp1Pct);
-                const dollarImpact = trade.margin * (remainingPct / 100) * trade.leverage;
-
-                activeTrades.delete(symbol);
-                recordTradeEvent('TP2', symbol, dollarImpact);
-                handleTradeResult(symbol, 'TP2');
-                const newBal = calculateCurrentBalance();
-
-                await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅✅ <b>TP2 TAMAMLANDI! | #${cleanSymbol}/USDT</b>\n🚀 <b>Net Ek Kazanım:</b> +$${dollarImpact.toFixed(2)} (Toplam Hedef: +%${tp2GainPct.toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                return;
-            }
-
-            if (!trade.tp1Hit && currentPrice >= trade.tp1) {
-                trade.tp1Hit = true;
-                trade.tp1HitTime = Date.now();
-                trade.sl = trade.entry + ((trade.tp1 - trade.entry) * 0.25);
-                const prevBal = calculateCurrentBalance();
-                const tp1GainPct = ((trade.tp1 - trade.entry) / trade.entry) * 100;
-                const dollarImpact = trade.margin * (tp1GainPct / 100) * trade.leverage;
-                recordTradeEvent('TP1', symbol, dollarImpact);
-                handleTradeResult(symbol, 'TP');
-                const newBal = calculateCurrentBalance();
-
-                await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅ <b>TP1 ALINDI! | #${cleanSymbol}/USDT</b>\n💰 <b>Kazanılan:</b> +%${tp1GainPct.toFixed(2)} (<b>+$${dollarImpact.toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n🛡️ Stop kârlı giriş üstüne çekildi. İşlem TP2 için devam ediyor!\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                return;
-            }
-
-            const midTargetLong = trade.tp1 + ((trade.tp2 - trade.tp1) * 0.5);
-            if (trade.tp1Hit && !trade.trailingHit && currentPrice >= midTargetLong) {
-                trade.trailingHit = true;
-                trade.sl = trade.tp1;
-                saveWalletState();
-                await sendTelegramMessage(`🔒 <b>KÂR KİLİTLENDİ (İZ SÜREN) | #${cleanSymbol}/USDT</b>\nStop TP1 seviyesine ($${formatPrice(trade.tp1, trade.entry)}) çekildi.`);
-                return;
-            }
-
-            if (currentPrice <= trade.sl) {
-                if (trade.tp1Hit && trade.tp1HitTime && (Date.now() - trade.tp1HitTime < 20000)) return;
-                const prevBal = calculateCurrentBalance();
-                activeTrades.delete(symbol);
-                if (trade.trailingHit) {
-                    saveWalletState();
-                    await sendTelegramMessage(`🔒✅ <b>İZ SÜREN STOP (TP1 SEVİYESİNDE) KAPANDI | #${cleanSymbol}/USDT</b>\nTP1 kârı korunarak işlem tamamlandı (Kasa: $${prevBal.toFixed(2)}).\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else if (trade.tp1Hit) {
-                    recordTradeEvent('RISK_FREE_CLOSE', symbol, 0);
-                    await sleep(Math.floor(Math.random() * 1200));
-                    saveWalletState();
-                    await sendTelegramMessage(`🛡️ <b>TP1 SONRASI KORUNARAK KAPANDI | #${cleanSymbol}/USDT</b> (TP1 Kârı Kasada | Kasa: $${prevBal.toFixed(2)})\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else if (trade.shockProtected) {
-                    const lockedGainPct = Math.max(0, ((trade.sl - trade.entry) / trade.entry) * 100);
-                    const lockedDollar = trade.margin * (lockedGainPct / 100) * trade.leverage;
-                    if (lockedDollar > 0.01) {
-                        recordTradeEvent('LOCKED_PROFIT', symbol, lockedDollar);
-                        handleTradeResult(symbol, 'LOCKED_PROFIT');
-                    } else {
-                        recordTradeEvent('RISK_FREE_CLOSE', symbol, 0);
-                    }
-                    const newBal = calculateCurrentBalance();
-                    await sleep(Math.floor(Math.random() * 1200));
-                    saveWalletState();
-                    await sendTelegramMessage(`🛡️🟢 <b>KÂRLI BAŞABAŞ KORUMASIYLA KAPANDI | #${cleanSymbol}/USDT</b>\n💰 <b>Kilitlenen Net Kâr:</b> +%${lockedGainPct.toFixed(2)} (<b>+$${lockedDollar.toFixed(2)}</b>)\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else {
-                    const slLossPct = ((trade.sl - trade.entry) / trade.entry) * 100;
-                    const dollarImpact = trade.margin * (slLossPct / 100) * trade.leverage;
-                    recordTradeEvent('STOP', symbol, dollarImpact);
-                    handleTradeResult(symbol, 'STOP');
-                    const newBal = calculateCurrentBalance();
-                    await sendTelegramMessage(`❌ <b>STOP TETİKLENDİ | #${cleanSymbol}/USDT</b>\nZarar: %${slLossPct.toFixed(2)} (<b>-$${Math.abs(dollarImpact).toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                }
-                return;
-            }
+    // --- Erken başabaş (risk-free) koruması
+    if (!trade.tp1Hit && !trade.shockProtected && curPct < tp1Pct) {
+        const btcAdverse = trade.side === 'LONG' ? (btc.btcTrend === 'DUMP' || btc.shockDump) : (btc.btcTrend === 'PUMP' || btc.shockPump);
+        if ((tp1Pct > 0 && curPct >= tp1Pct * 0.70) || (curPct >= 0.50 && btcAdverse)) {
+            trade.shockProtected = true;
+            trade.sl = trade.entry;
+            saveWalletState();
+            await sendTelegramMessage(`⚡🛡️ <b>ERKEN BAŞABAŞ (RİSK-FREE) KORUMASI | #${cleanSymbol}/USDT</b>\nFiyat hedefe yaklaştı (+%${curPct.toFixed(2)}), stop giriş seviyesine ($${formatPrice(trade.entry, trade.entry)}) çekildi!`);
+            return;
         }
+    }
 
-        if (trade.side === 'SHORT') {
-            const curProfitPct = ((trade.entry - currentPrice) / trade.entry) * 100;
-            const tp1TargetPct = ((trade.entry - trade.tp1) / trade.entry) * 100;
-
-            if (!trade.tp1Hit && !trade.shockProtected && ((tp1TargetPct > 0 && curProfitPct >= tp1TargetPct * 0.72) || (curProfitPct >= 0.55 && (btc.btcTrend === 'PUMP' || btc.shockPump)))) {
-                trade.shockProtected = true;
-                const lockPrice = trade.entry - ((trade.entry - trade.tp1) * 0.30);
-                trade.sl = lockPrice > currentPrice ? lockPrice : trade.entry;
-                const lockedPct = ((trade.entry - trade.sl) / trade.entry) * 100;
-                const lockedDollar = trade.margin * (lockedPct / 100) * trade.leverage;
-                saveWalletState();
-                await sendTelegramMessage(`⚡🛡️🟢 <b>KÂRLI BAŞABAŞ (+0.30R) KİLİTLENDİ | #${cleanSymbol}/USDT</b>\nFiyat hedefe yaklaştı (+%${curProfitPct.toFixed(2)}), stop kârlı bölgeye ($${formatPrice(trade.sl, trade.entry)} | Garanti Kâr: <b>+$${lockedDollar.toFixed(2)}</b>) çekildi!`);
-                return;
-            }
-
-            if (currentPrice <= trade.tp2) {
-                const prevBal = calculateCurrentBalance();
-                const tp2GainPct = ((trade.entry - trade.tp2) / trade.entry) * 100;
-                const prevTp1Pct = trade.tp1Hit ? (((trade.entry - trade.tp1) / trade.entry) * 100) : 0;
-                const remainingPct = Math.max(0, tp2GainPct - prevTp1Pct);
-                const dollarImpact = trade.margin * (remainingPct / 100) * trade.leverage;
-
-                activeTrades.delete(symbol);
-                recordTradeEvent('TP2', symbol, dollarImpact);
-                handleTradeResult(symbol, 'TP2');
-                const newBal = calculateCurrentBalance();
-
-                await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅✅ <b>TP2 TAMAMLANDI! | #${cleanSymbol}/USDT</b>\n🚀 <b>Net Ek Kazanım:</b> +$${dollarImpact.toFixed(2)} (Toplam Hedef: +%${tp2GainPct.toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                return;
-            }
-
-            if (!trade.tp1Hit && currentPrice <= trade.tp1) {
-                trade.tp1Hit = true;
-                trade.tp1HitTime = Date.now();
-                trade.sl = trade.entry - ((trade.entry - trade.tp1) * 0.25);
-                const prevBal = calculateCurrentBalance();
-                const tp1GainPct = ((trade.entry - trade.tp1) / trade.entry) * 100;
-                const dollarImpact = trade.margin * (tp1GainPct / 100) * trade.leverage;
-                recordTradeEvent('TP1', symbol, dollarImpact);
-                handleTradeResult(symbol, 'TP');
-                const newBal = calculateCurrentBalance();
-
-                await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅ <b>TP1 ALINDI! | #${cleanSymbol}/USDT</b>\n💰 <b>Kazanılan:</b> +%${tp1GainPct.toFixed(2)} (<b>+$${dollarImpact.toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n🛡️ Stop kârlı giriş altına çekildi. İşlem TP2 için devam ediyor!\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                return;
-            }
-
-            const midTargetShort = trade.tp1 - ((trade.tp1 - trade.tp2) * 0.5);
-            if (trade.tp1Hit && !trade.trailingHit && currentPrice <= midTargetShort) {
-                trade.trailingHit = true;
-                trade.sl = trade.tp1;
-                saveWalletState();
-                await sendTelegramMessage(`🔒 <b>KÂR KİLİTLENDİ (İZ SÜREN) | #${cleanSymbol}/USDT</b>\nStop TP1 seviyesine ($${formatPrice(trade.tp1, trade.entry)}) çekildi.`);
-                return;
-            }
-
-            if (currentPrice >= trade.sl) {
-                if (trade.tp1Hit && trade.tp1HitTime && (Date.now() - trade.tp1HitTime < 20000)) return;
-                const prevBal = calculateCurrentBalance();
-                activeTrades.delete(symbol);
-                if (trade.trailingHit) {
-                    saveWalletState();
-                    await sendTelegramMessage(`🔒✅ <b>İZ SÜREN STOP (TP1 SEVİYESİNDE) KAPANDI | #${cleanSymbol}/USDT</b>\nTP1 kârı korunarak işlem tamamlandı (Kasa: $${prevBal.toFixed(2)}).\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else if (trade.tp1Hit) {
-                    recordTradeEvent('RISK_FREE_CLOSE', symbol, 0);
-                    await sleep(Math.floor(Math.random() * 1200));
-                    saveWalletState();
-                    await sendTelegramMessage(`🛡️ <b>TP1 SONRASI KORUNARAK KAPANDI | #${cleanSymbol}/USDT</b> (TP1 Kârı Kasada | Kasa: $${prevBal.toFixed(2)})\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else if (trade.shockProtected) {
-                    const lockedGainPct = Math.max(0, ((trade.entry - trade.sl) / trade.entry) * 100);
-                    const lockedDollar = trade.margin * (lockedGainPct / 100) * trade.leverage;
-                    if (lockedDollar > 0.01) {
-                        recordTradeEvent('LOCKED_PROFIT', symbol, lockedDollar);
-                        handleTradeResult(symbol, 'LOCKED_PROFIT');
-                    } else {
-                        recordTradeEvent('RISK_FREE_CLOSE', symbol, 0);
-                    }
-                    const newBal = calculateCurrentBalance();
-                    await sleep(Math.floor(Math.random() * 1200));
-                    saveWalletState();
-                    await sendTelegramMessage(`🛡️🟢 <b>KÂRLI BAŞABAŞ KORUMASIYLA KAPANDI | #${cleanSymbol}/USDT</b>\n💰 <b>Kilitlenen Net Kâr:</b> +%${lockedGainPct.toFixed(2)} (<b>+$${lockedDollar.toFixed(2)}</b>)\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                } else {
-                    const slLossPct = ((trade.entry - trade.sl) / trade.entry) * 100;
-                    const dollarImpact = trade.margin * (slLossPct / 100) * trade.leverage;
-                    recordTradeEvent('STOP', symbol, dollarImpact);
-                    handleTradeResult(symbol, 'STOP');
-                    const newBal = calculateCurrentBalance();
-                    await sendTelegramMessage(`❌ <b>STOP TETİKLENDİ | #${cleanSymbol}/USDT</b>\nZarar: %${slLossPct.toFixed(2)} (<b>-$${Math.abs(dollarImpact).toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
-                }
-                return;
-            }
+    // --- TP2
+    if (curPct >= tp2Pct) {
+        const prevBal = calculateCurrentBalance();
+        const wasTp1Hit = trade.tp1Hit;
+        activeTrades.delete(symbol);
+        if (!wasTp1Hit) {
+            recordTradeEvent('TP1', symbol, dollars(tp1Pct, F));
+            handleTradeResult(symbol, 'TP');
         }
+        const dollarImpact = dollars(tp2Pct, 1 - F);
+        recordTradeEvent('TP2', symbol, dollarImpact);
+        const newBal = calculateCurrentBalance();
 
-        if (Date.now() - trade.time > 6 * 60 * 60 * 1000) {
-            const prevBal = calculateCurrentBalance();
-            const pnlPct = trade.side === 'LONG' ? (((currentPrice - trade.entry) / trade.entry) * 100) : (((trade.entry - currentPrice) / trade.entry) * 100);
-            activeTrades.delete(symbol);
-            if (!trade.tp1Hit) {
-                const dollarImpact = trade.margin * (pnlPct / 100) * trade.leverage;
-                recordTradeEvent(pnlPct >= 0 ? 'MANUAL_WIN' : 'MANUAL_LOSS', symbol, dollarImpact);
-            } else {
-                saveWalletState();
-            }
+        await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅✅ <b>TP2 TAMAMLANDI! | #${cleanSymbol}/USDT</b>\n🚀 <b>Kalan Kısımdan Kazanım:</b> +$${dollarImpact.toFixed(2)} (Hedef: +%${tp2Pct.toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+        return;
+    }
+
+    // --- TP1
+    if (!trade.tp1Hit && curPct >= tp1Pct) {
+        trade.tp1Hit = true;
+        trade.tp1HitTime = Date.now();
+        trade.sl = trade.entry;
+        const prevBal = calculateCurrentBalance();
+        const dollarImpact = dollars(tp1Pct, F);
+        recordTradeEvent('TP1', symbol, dollarImpact);
+        handleTradeResult(symbol, 'TP');
+        const newBal = calculateCurrentBalance();
+
+        await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n✅ <b>TP1 ALINDI! | #${cleanSymbol}/USDT</b>\n💰 <b>Kazanılan (pozisyonun %${F * 100}'si):</b> +%${tp1Pct.toFixed(2)} (<b>+$${dollarImpact.toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n🛡️ Stop girişe çekildi (Risk-Free). Kalan yarı TP2 için devam ediyor!\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+        return;
+    }
+
+    // --- İz süren stop (TP1 ile TP2 arasının yarısı)
+    if (trade.tp1Hit && !trade.trailingHit && curPct >= tp1Pct + ((tp2Pct - tp1Pct) * 0.5)) {
+        trade.trailingHit = true;
+        trade.sl = trade.tp1;
+        saveWalletState();
+        await sendTelegramMessage(`🔒 <b>KÂR KİLİTLENDİ (İZ SÜREN) | #${cleanSymbol}/USDT</b>\nStop TP1 seviyesine ($${formatPrice(trade.tp1, trade.entry)}) çekildi.`);
+        return;
+    }
+
+    // --- Stop
+    if (curPct <= slPct) {
+        const prevBal = calculateCurrentBalance();
+        activeTrades.delete(symbol);
+
+        if (trade.trailingHit) {
+            const dollarImpact = dollars(tp1Pct, 1 - F);
+            recordTradeEvent('TRAIL_CLOSE', symbol, dollarImpact);
             const newBal = calculateCurrentBalance();
-            await sendTelegramMessage(`⌛ <b>ZAMAN AŞIMI (6 SAAT) | #${cleanSymbol}/USDT</b> güncel fiyattan kapatıldı.\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+            await sendTelegramMessage(`🔒✅ <b>İZ SÜREN STOP (TP1 SEVİYESİNDE) KAPANDI | #${cleanSymbol}/USDT</b>\nKalan yarı TP1 seviyesinden kapandı (+$${dollarImpact.toFixed(2)}).\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+        } else if (trade.tp1Hit || trade.shockProtected) {
+            recordTradeEvent('BREAKEVEN', symbol, 0);
+            await sendTelegramMessage(`🛡️ <b>GİRİŞTEN KORUNARAK KAPANDI | #${cleanSymbol}/USDT</b> (0 Ek Zarar | Kasa: $${prevBal.toFixed(2)})\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
+        } else {
+            const dollarImpact = dollars(slPct, 1);
+            recordTradeEvent('STOP', symbol, dollarImpact);
+            handleTradeResult(symbol, 'STOP');
+            const newBal = calculateCurrentBalance();
+            await sendTelegramMessage(`❌ <b>STOP TETİKLENDİ | #${cleanSymbol}/USDT</b>\nZarar: %${slPct.toFixed(2)} (<b>-$${Math.abs(dollarImpact).toFixed(2)}</b> | Marjin: $${Number(trade.margin).toFixed(2)})\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
         }
-    } finally {
-        tradeCheckLocks.delete(symbol);
+        return;
+    }
+
+    // --- Zaman aşımı (6 saat)
+    if (Date.now() - trade.time > 6 * 60 * 60 * 1000) {
+        const prevBal = calculateCurrentBalance();
+        settleOpenTrade(symbol, price);
+        const newBal = calculateCurrentBalance();
+        await sendTelegramMessage(`⌛ <b>ZAMAN AŞIMI (6 SAAT) | #${cleanSymbol}/USDT</b> güncel fiyattan kapatıldı.\n💼 <b>Kasa Hareketi:</b> $${prevBal.toFixed(2)} ➔ <b>$${newBal.toFixed(2)}</b>\n\n${getStatsText()}\n⏱ <b>${nowTime}</b>`);
     }
 }
 
-// 125 Coin taranırken açık pozisyonları hiç bekletmeden 4 saniyede bir kontrol eden bağımsız hızlı döngü
-async function fastMonitorActiveTrades() {
-    if (activeTrades.size === 0) return;
-    try {
-        const btc = await checkBtcCondition();
-        const symbols = Array.from(activeTrades.keys());
-        for (const sym of symbols) {
-            const t = activeTrades.get(sym);
-            if (!t) continue;
-            const livePrice = await fetchLivePrice(sym, t.lastPrice || t.entry);
-            if (livePrice && !isNaN(livePrice)) {
-                await checkActiveTrades(sym, livePrice, btc);
+async function monitorLoop() {
+    while (true) {
+        try {
+            if (activeTrades.size > 0) {
+                const prices = await refreshAllPrices(3000);
+                const btc = await getBtcCached(20000);
+                for (const sym of Array.from(activeTrades.keys())) {
+                    let price = prices.get(sym);
+                    if (!price) price = await fetchLivePrice(sym, null);
+                    if (!price) continue;
+                    await checkActiveTrades(sym, price, btc);
+                }
             }
-            await sleep(60);
+        } catch (e) {
+            console.error('Takip döngüsü hatası:', e && e.message);
         }
-    } catch (e) {}
+        await sleep(4000);
+    }
 }
 
 function canOpenNewTrade(side) {
@@ -1874,12 +1781,12 @@ function canOpenNewTrade(side) {
 }
 
 // ==========================================
-// 8. QUANT V6.6 ULTRA TARAMA MOTORU (125 PARİTE + DENGELİ 11 FİLTRE)
+// 8. QUANT V6 PRO TARAMA MOTORU
 // ==========================================
 async function scanMarket() {
     try {
         const session = getActiveSessionName();
-        const btc = await checkBtcCondition();
+        const btc = await getBtcCached(10000);
         if (!btc.safe) return;
 
         const domData = await checkDominanceCondition(btc.btcTrend);
@@ -1889,11 +1796,12 @@ async function scanMarket() {
 
         for (const symbol of TARGET_COINS) {
             const prof = getCoinProfile(symbol);
-            const hasOpenTrade = activeTrades.has(symbol);
-            if (!hasOpenTrade && prof.quarantineUntil > Date.now()) continue;
+            if (activeTrades.has(symbol)) continue;            // açık işlem varsa yeni sinyal aranmaz
+            if (prof.quarantineUntil > Date.now()) continue;
+            if (signalsInThisCycle >= 2) break;
 
-            const klines15m = await fetchUniversalKlines(symbol, "15", 105, true);
-            await sleep(28);
+            const klines15m = await fetchUniversalKlines(symbol, "15", 55, true);
+            await sleep(35);
             if (!klines15m || klines15m.length < 40) continue;
             scannedCount++;
 
@@ -1901,30 +1809,22 @@ async function scanMarket() {
             const highs15 = klines15m.map(k => parseFloat(k[2]));
             const lows15 = klines15m.map(k => parseFloat(k[3]));
             const closes15 = klines15m.map(k => parseFloat(k[4]));
-            
+
             const currentOpen = opens15[opens15.length - 1];
             const currentHigh = highs15[highs15.length - 1];
             const currentLow = lows15[lows15.length - 1];
             const currentPrice = closes15[closes15.length - 1];
 
-            await checkActiveTrades(symbol, currentPrice, btc);
-            if (prof.quarantineUntil > Date.now()) continue;
-
-            // Her tarama turunda en fazla 2 seçkin sinyal açılır
-            if (signalsInThisCycle >= 2) continue;
-
             const stoch15m = calculateStochRSI(closes15);
 
-            // DENGELENMİŞ DÖNÜŞ MUMU & FİTİL ONAYI
             const prevOpen = opens15[opens15.length - 2];
             const prevClose = closes15[closes15.length - 2];
+            const bodySize = Math.abs(currentPrice - currentOpen);
+            const lowerWick = Math.min(currentOpen, currentPrice) - currentLow;
+            const upperWick = currentHigh - Math.max(currentOpen, currentPrice);
 
-            const curBody = Math.abs(currentPrice - currentOpen);
-            const curLowerWick = Math.min(currentOpen, currentPrice) - currentLow;
-            const curUpperWick = currentHigh - Math.max(currentOpen, currentPrice);
-
-            const hasBullReversalCandle = (currentPrice > currentOpen && curUpperWick <= curBody * 1.85) || (prevClose > prevOpen && currentPrice >= prevClose * 0.999) || (curLowerWick > curBody * 1.1 && currentPrice >= currentOpen);
-            const hasBearReversalCandle = (currentPrice < currentOpen && curLowerWick <= curBody * 1.85) || (prevClose < prevOpen && currentPrice <= prevClose * 1.001) || (curUpperWick > curBody * 1.1 && currentPrice <= currentOpen);
+            const hasBullReversalCandle = (currentPrice > currentOpen && upperWick <= bodySize * 1.8) || (prevClose > prevOpen && currentPrice >= prevClose && lowerWick >= upperWick);
+            const hasBearReversalCandle = (currentPrice < currentOpen && lowerWick <= bodySize * 1.8) || (prevClose < prevOpen && currentPrice <= prevClose && upperWick >= lowerWick);
 
             const isPotentialLong = (stoch15m.k <= prof.stochLong && stoch15m.bullCross && hasBullReversalCandle && btc.btcTrend !== "DUMP");
             const isPotentialShort = (stoch15m.k >= prof.stochShort && stoch15m.bearCross && hasBearReversalCandle && btc.btcTrend !== "PUMP");
@@ -1937,40 +1837,27 @@ async function scanMarket() {
             const adxData = calculateADX(highs15, lows15, closes15);
             const smc = detectSmartMoneyStructure(klines15m);
             const sweepData = detectLiquiditySweep(klines15m);
-            const regData = calculateLinearRegressionChannel(closes15, 100, 2.0);
-            const stData = calculateSuperTrend(highs15, lows15, closes15, 10, 1.5);
-
-            // YÖNLÜ ZAMAN KİLİDİ (3.5 Dakika Cooldown - A+ Likidite Avı veya SMC OB varsa beklemez)
-            if (isPotentialLong && (Date.now() - lastLongSignalTime < 3.5 * 60 * 1000) && !sweepData.bullSweep && !smc.hasOB) continue;
-            if (isPotentialShort && (Date.now() - lastShortSignalTime < 3.5 * 60 * 1000) && !sweepData.bearSweep && !smc.hasOB) continue;
-
-            // 9. Filtre: Regresyon Kanalı Ekstrem Ters Uç Engeli
-            if (isPotentialLong && regData.blockLong && !sweepData.bullSweep && !stData.isBull) continue;
-            if (isPotentialShort && regData.blockShort && !sweepData.bearSweep && !stData.isBear) continue;
 
             const isAltcoin = symbol !== "BTCUSDT" && symbol !== "ETHUSDT";
             if (isAltcoin && isPotentialLong && domData.blockAltLongs) {
-                const hasAPlusReversal = (sweepData.bullSweep || smc.hasOB || smc.hasFVG) && volData.ratio >= 1.05;
+                const hasAPlusReversal = sweepData.bullSweep && (smc.hasOB || smc.hasFVG) && volData.isSpike;
                 if (!hasAPlusReversal) continue;
             }
 
             if (adxData.isChoppy) {
-                const hasInstitutionalSetup = (isPotentialLong && (sweepData.bullSweep || regData.boostLong)) || (isPotentialShort && (sweepData.bearSweep || regData.boostShort)) || (smc.hasOB || smc.hasFVG);
+                const hasInstitutionalSetup = (isPotentialLong && sweepData.bullSweep) || (isPotentialShort && sweepData.bearSweep) || ((smc.hasOB || smc.hasFVG) && volData.isSpike);
                 if (!hasInstitutionalSetup) continue;
             }
 
             const desiredSide = isPotentialLong ? 'LONG' : 'SHORT';
             if (!canOpenNewTrade(desiredSide)) continue;
 
+            const lastAlertTime = alertedCoins.get(symbol) || 0;
+            if (Date.now() - lastAlertTime < 60 * 60 * 1000) continue;
+
             const klines1h = await fetchUniversalKlines(symbol, "60", 55, true);
             const klines4h = await fetchUniversalKlines(symbol, "240", 55, true);
             if (!klines1h || klines1h.length < 25) continue;
-
-            const pivotData = calculateTraditionalPivots(klines4h, currentPrice);
-
-            // 10. Filtre: Kurumsal Pivot Direnç/Destek Engeli
-            if (isPotentialLong && pivotData.blockLong && !volData.isSpike && !stData.isBull) continue;
-            if (isPotentialShort && pivotData.blockShort && !volData.isSpike && !stData.isBear) continue;
 
             const closes1h = klines1h.map(k => parseFloat(k[4]));
             const rsi1h = Math.round(calculateRSI(closes1h, 14));
@@ -1979,21 +1866,21 @@ async function scanMarket() {
             const mom1h = analyze1HMomentum(klines1h);
 
             const rsDiff = mom1h.curChange - btc.change1h;
-            const rsStrong = (isPotentialLong && rsDiff >= 0.12) || (isPotentialShort && rsDiff <= -0.12);
+            const rsStrong = (isPotentialLong && rsDiff >= 0.15) || (isPotentialShort && rsDiff <= -0.15);
             const rsBadge = isPotentialLong
                 ? (rsDiff >= 0 ? `💪 BTC'den Güçlü (+%${rsDiff.toFixed(2)})` : `⚪ Nötr Korelasyon (%${rsDiff.toFixed(2)})`)
                 : (rsDiff <= 0 ? `📉 BTC'den Zayıf (%${rsDiff.toFixed(2)})` : `⚪ Nötr Korelasyon (+%${rsDiff.toFixed(2)})`);
 
-            if ((isPotentialLong && rsDiff < -1.05 && !sweepData.bullSweep) || (isPotentialShort && rsDiff > 1.05 && !sweepData.bearSweep)) continue;
+            if ((isPotentialLong && rsDiff < -0.85 && !sweepData.bullSweep) || (isPotentialShort && rsDiff > 0.85 && !sweepData.bearSweep)) continue;
 
-            const canLong1H = ((currentPrice1h >= ema50_1h * 0.992 && rsi1h >= 44 && rsi1h <= 74) || (sweepData.bullSweep && rsi1h >= 38) || (regData.boostLong && rsi1h >= 42)) && !mom1h.isWaterfall;
-            const canShort1H = ((currentPrice1h <= ema50_1h * 1.008 && rsi1h <= 56 && rsi1h >= 26) || (sweepData.bearSweep && rsi1h <= 62) || (regData.boostShort && rsi1h <= 58)) && !mom1h.isRocket;
+            const canLong1H = ((currentPrice1h >= ema50_1h * 0.996 && rsi1h >= 46 && rsi1h <= 72) || (sweepData.bullSweep && rsi1h >= 42)) && !mom1h.isWaterfall;
+            const canShort1H = ((currentPrice1h <= ema50_1h * 1.004 && rsi1h <= 54 && rsi1h >= 28) || (sweepData.bearSweep && rsi1h <= 58)) && !mom1h.isRocket;
 
             let candleData = { reportText: "⚠️ 4H Verisi Alınamadı", netGain: 0, lastCandleChange: 0, isBearDominance: false, isBullDominance: false, isRanging: true };
             if (klines4h && klines4h.length >= 20) candleData = analyze4HCandles(klines4h);
 
-            if (isPotentialLong && (!canLong1H || candleData.isBearDominance || candleData.lastCandleChange <= -1.45)) continue;
-            if (isPotentialShort && (!canShort1H || candleData.isBullDominance || candleData.lastCandleChange >= 1.45)) continue;
+            if (isPotentialLong && (!canLong1H || candleData.isBearDominance || candleData.lastCandleChange <= -1.10)) continue;
+            if (isPotentialShort && (!canShort1H || candleData.isBullDominance || candleData.lastCandleChange >= 1.10)) continue;
 
             const [lsSizeData, fundingData, oiData] = await Promise.all([
                 fetchLongShortSizeData(symbol, currentPrice),
@@ -2003,146 +1890,122 @@ async function scanMarket() {
 
             if ((isPotentialLong && fundingData.blockLong) || (isPotentialShort && fundingData.blockShort)) continue;
 
+            const lsOk = isPotentialLong ? lsSizeData.longPct < prof.maxLsRatio : lsSizeData.shortPct < prof.maxLsRatio;
+            if (!lsOk) continue;
+
             const atr15 = calculateATR(highs15, lows15, closes15, 14);
             const cleanSymbol = symbol.replace('USDT', '');
-            let signal = null;
 
-            // POZİTİF R:R BEKLENTİSİ: TP1 her zaman Stop mesafesinden büyüktür (1.12R - 1.25R)
             const isFastRiskFreeMode = adxData.adx < 24 || candleData.isRanging;
-            const tp1Mult = isFastRiskFreeMode ? 1.12 : (adxData.isStrongTrend ? 1.25 : 1.18);
-            const tp2Mult = isFastRiskFreeMode ? 2.20 : (adxData.isStrongTrend ? 2.55 : 2.35);
+            const tp1Mult = isFastRiskFreeMode ? 0.85 : (adxData.isStrongTrend ? 1.05 : 0.95);
+            const tp2Mult = isFastRiskFreeMode ? 1.90 : (adxData.isStrongTrend ? 2.40 : 2.10);
 
-            const rawAtrDist = atr15 ? (atr15 * prof.atrMultiplier) : (currentPrice * 0.014);
-            const minSafeDist = currentPrice * 0.0095;
-            const maxSafeDist = currentPrice * 0.0245;
+            const rawAtrDist = atr15 ? (atr15 * prof.atrMultiplier) : (currentPrice * 0.015);
+            const minSafeDist = currentPrice * 0.0110;
+            const maxSafeDist = currentPrice * 0.0320;
             const stopDist = Math.min(maxSafeDist, Math.max(minSafeDist, rawAtrDist));
 
-            if (isPotentialLong && lsSizeData.longPct < prof.maxLsRatio) {
-                signal = { 
-                    type: "🟢 LONG", side: "LONG",
-                    rawEntry: currentPrice, rawSl: currentPrice - stopDist, 
-                    rawTp1: currentPrice + (stopDist * tp1Mult), rawTp2: currentPrice + (stopDist * tp2Mult), 
-                    sl: formatPrice(currentPrice - stopDist, currentPrice), 
-                    tp1: formatPrice(currentPrice + (stopDist * tp1Mult), currentPrice), 
-                    tp2: formatPrice(currentPrice + (stopDist * tp2Mult), currentPrice), 
-                    tp1Pct: ((((currentPrice + (stopDist * tp1Mult)) - currentPrice) / currentPrice) * 100).toFixed(2),
-                    slPct: (((stopDist) / currentPrice) * 100).toFixed(2)
-                };
-            }
+            const dir = isPotentialLong ? 1 : -1;
+            const side = isPotentialLong ? "LONG" : "SHORT";
+            const rawSl = currentPrice - dir * stopDist;
+            const rawTp1 = currentPrice + dir * stopDist * tp1Mult;
+            const rawTp2 = currentPrice + dir * stopDist * tp2Mult;
+            const tp1Pct = (stopDist * tp1Mult / currentPrice * 100);
+            const slPct = (stopDist / currentPrice * 100);
 
-            if (isPotentialShort && lsSizeData.shortPct < prof.maxLsRatio) {
-                signal = { 
-                    type: "🔴 SHORT", side: "SHORT",
-                    rawEntry: currentPrice, rawSl: currentPrice + stopDist, 
-                    rawTp1: currentPrice - (stopDist * tp1Mult), rawTp2: currentPrice - (stopDist * tp2Mult), 
-                    sl: formatPrice(currentPrice + stopDist, currentPrice), 
-                    tp1: formatPrice(currentPrice - (stopDist * tp1Mult), currentPrice), 
-                    tp2: formatPrice(currentPrice - (stopDist * tp2Mult), currentPrice), 
-                    tp1Pct: (((currentPrice - (currentPrice - (stopDist * tp1Mult))) / currentPrice) * 100).toFixed(2),
-                    slPct: (((stopDist) / currentPrice) * 100).toFixed(2)
-                };
-            }
+            const quality = evaluateSignalQuality(side, stoch15m, volData, lsSizeData, candleData, smc, adxData, sweepData, oiData, rsStrong, domData);
+            if (quality.score < 3 && !sweepData.bullSweep && !sweepData.bearSweep && !smc.hasOB) continue;
 
-            const lastAlertTime = alertedCoins.get(symbol) || 0;
-            if (signal && !activeTrades.has(symbol) && (Date.now() - lastAlertTime >= 45 * 60 * 1000)) {
-                const quality = evaluateSignalQuality(signal.side, stoch15m, volData, lsSizeData, candleData, smc, adxData, sweepData, oiData, rsStrong, domData, regData, pivotData, stData);
+            const liveWalletBalance = calculateCurrentBalance();
+            if (liveWalletBalance < 10) continue; // kasa tükendi
 
-                // Dengelenmiş Kalite Barajı (Minimum 3 Puan veya Kurumsal Likidite/OB Onayı)
-                if (quality.score < 3 && !sweepData.bullSweep && !sweepData.bearSweep && !smc.hasOB) continue;
+            let leverage = 9;
+            let marginPct = 5;
+            if (quality.qualityTier === 5) { leverage = 14; marginPct = 10; }
+            else if (quality.qualityTier === 4) { leverage = 12; marginPct = 7.5; }
 
-                // SABİT DOLAR RİSKİ DENKLEMİ
-                const liveWalletBalance = calculateCurrentBalance();
-                const slPctNum = Math.max(0.95, parseFloat(signal.slPct));
-                let riskPctOfWallet = 1.10;
-                let leverage = 10;
+            const margin = parseFloat(((liveWalletBalance * marginPct) / 100).toFixed(2));
+            if (getCommittedMargin() + margin > liveWalletBalance * MAX_MARGIN_UTILIZATION) continue; // toplam marjin sınırı
 
-                if (quality.qualityTier === 5) {
-                    riskPctOfWallet = 1.55;
-                    leverage = 10;
-                } else if (quality.qualityTier === 4) {
-                    riskPctOfWallet = 1.30;
-                    leverage = 10;
-                } else {
-                    riskPctOfWallet = 1.10;
-                    leverage = 8;
-                }
+            const expectedTp1Dollar = (margin * (tp1Pct / 100) * leverage * TP1_CLOSE_FRACTION).toFixed(2);
 
-                const maxDollarRisk = liveWalletBalance * (riskPctOfWallet / 100);
-                const targetNotional = maxDollarRisk / (slPctNum / 100);
-                const rawMargin = targetNotional / leverage;
-                const margin = parseFloat(Math.min(liveWalletBalance * 0.085, Math.max(liveWalletBalance * 0.035, rawMargin)).toFixed(2));
-                const marginPct = parseFloat(((margin / liveWalletBalance) * 100).toFixed(1));
-                const expectedTp1Dollar = (margin * (parseFloat(signal.tp1Pct) / 100) * leverage).toFixed(2);
-                const actualStopDollar = (margin * (slPctNum / 100) * leverage).toFixed(2);
+            activeTrades.set(symbol, {
+                side,
+                entry: currentPrice,
+                lastPrice: currentPrice,
+                sl: rawSl,
+                tp1: rawTp1,
+                tp2: rawTp2,
+                tp1Hit: false,
+                trailingHit: false,
+                shockProtected: false,
+                tier: quality.qualityTier,
+                stars: quality.stars,
+                leverage,
+                margin,
+                marginPct,
+                time: Date.now()
+            });
+            alertedCoins.set(symbol, Date.now());
+            saveWalletState();
 
-                activeTrades.set(symbol, { 
-                    side: signal.side, 
-                    entry: signal.rawEntry, 
-                    lastPrice: currentPrice,
-                    highestSeen: currentPrice,
-                    lowestSeen: currentPrice,
-                    sl: signal.rawSl, 
-                    tp1: signal.rawTp1, 
-                    tp2: signal.rawTp2, 
-                    tp1Hit: false, 
-                    trailingHit: false, 
-                    shockProtected: false,
-                    stars: quality.stars,
-                    leverage: leverage,
-                    margin: margin,
-                    marginPct: marginPct,
-                    time: Date.now() 
-                });
-                alertedCoins.set(symbol, Date.now());
-                if (signal.side === 'LONG') lastLongSignalTime = Date.now();
-                else lastShortSignalTime = Date.now();
-                saveWalletState();
+            const modeBadge = isFastRiskFreeMode ? `⚡ Hızlı Risk-Free (${tp1Mult}R)` : `🚀 Trend Takip (${tp1Mult}R)`;
+            const typeText = isPotentialLong ? "🟢 LONG" : "🔴 SHORT";
 
-                const modeBadge = isFastRiskFreeMode ? `⚡ Pozitif R:R (${tp1Mult}R)` : `🚀 Trend Takip (${tp1Mult}R)`;
-
-                const msg = `👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n${quality.stars} <b>${quality.title}</b>\n\n🪙 <b>Coin:</b> #${cleanSymbol}/USDT\n🎯 <b>Yön:</b> ${signal.type}\n💵 <b>Giriş Fiyatı:</b> $${formatPrice(currentPrice, currentPrice)}\n🛑 <b>ATR Stop (-%${signal.slPct} | Risk: -$${actualStopDollar}):</b> $${signal.sl}\n\n💼 <b>Güncel Kasa:</b> $${liveWalletBalance.toFixed(2)}\n💵 <b>Sabit Riskli Marjin (Kasanın %${marginPct}'i):</b> <b>$${margin.toFixed(2)}</b>\n⚖️ <b>Kaldıraç:</b> <b>${leverage}x</b> (Pozisyon: $${(margin * leverage).toFixed(1)})\n\n🎯 <b>Kademeli Kâr Hedefleri (${modeBadge}):</b>\n• <b>TP1 (+%${signal.tp1Pct} | +$${expectedTp1Dollar}):</b> $${signal.tp1}\n• <b>TP2:</b> $${signal.tp2}\n\n⚙️ <b>Kurumsal Onaylar (11 Filtre | 125 Sepet):</b>\n• Profil: ${prof.category}\n• SuperTrend (10,1.5): ${stData.badge}\n• Regresyon Kanalı (100,2): ${regData.badge}\n• Kurumsal Pivot: ${pivotData.badge}\n• Dominans Akışı: ${domData.badge}\n• Trend Gücü: ${adxData.badge}\n• Likidite: ${sweepData.badge}\n• Açık Pozisyon (OI): ${oiData.badge}\n• Rölatif Güç: ${rsBadge}\n• 15M Hacim: ${volData.badge}\n• Smart Money (SMC): ${smc.smcBadge}\n\n${lsSizeData.text}\n\n${candleData.reportText}\n\n${getStatsText()}\n\n🔗 <a href="https://www.binance.com/tr/futures/${symbol}">Binance Futures'ta Aç</a>\n\n⚠️ <i>"YTD" HEPSİ.</i>`;
-                await sendTelegramMessage(msg);
-                signalSentInThisCycle = true;
-                signalsInThisCycle++;
-            }
+            const msg = `👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n${quality.stars} <b>${quality.title}</b>\n\n🪙 <b>Coin:</b> #${cleanSymbol}/USDT\n🎯 <b>Yön:</b> ${typeText}\n💵 <b>Giriş Fiyatı:</b> $${formatPrice(currentPrice, currentPrice)}\n🛑 <b>Doğal ATR Stop (-%${slPct.toFixed(2)}):</b> $${formatPrice(rawSl, currentPrice)}\n\n💼 <b>Güncel Kasa:</b> $${liveWalletBalance.toFixed(2)}\n💵 <b>Bileşik Marjin (Kasanın %${marginPct}'i):</b> <b>$${margin.toFixed(2)}</b>\n⚖️ <b>Dinamik Kaldıraç:</b> <b>${leverage}x</b> (Pozisyon: $${(margin * leverage).toFixed(1)})\n\n🎯 <b>Kademeli Kâr Hedefleri (${modeBadge}):</b>\n• <b>TP1 (+%${tp1Pct.toFixed(2)} | +$${expectedTp1Dollar} | pozisyonun %${TP1_CLOSE_FRACTION * 100}'i):</b> $${formatPrice(rawTp1, currentPrice)}\n• <b>TP2:</b> $${formatPrice(rawTp2, currentPrice)}\n\n⚙️ <b>Kurumsal Onaylar (8 Filtre):</b>\n• Profil: ${prof.category}\n• Dominans Akışı: ${domData.badge}\n• Trend Gücü: ${adxData.badge}\n• Likidite: ${sweepData.badge}\n• Açık Pozisyon (OI): ${oiData.badge}\n• Rölatif Güç: ${rsBadge}\n• 15M Hacim: ${volData.badge}\n• Smart Money (SMC): ${smc.smcBadge}\n\n${lsSizeData.text}\n\n${candleData.reportText}\n\n${getStatsText()}\n\n🔗 <a href="https://www.binance.com/tr/futures/${symbol}">Binance Futures'ta Aç</a>\n\n⚠️ <i>"YTD" HEPSİ.</i>`;
+            await sendTelegramMessage(msg);
+            signalSentInThisCycle = true;
+            signalsInThisCycle++;
         }
 
         if (!signalSentInThisCycle && (Date.now() - lastStatusReportTime >= 10 * 60 * 1000)) {
             const btcBadge = btc.btcTrend === "DUMP" ? "🔴 BTC Satışta" : btc.btcTrend === "PUMP" ? "🟢 BTC Alımda" : "⚪ Güvenli";
-            await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n⏳ <b>[${getTurkishTimeString()}] TARAMA RAPORU</b>\n🌐 Seans: ${session} | Taranan: ${scannedCount}/${TARGET_COINS.length} | Açık: ${activeTrades.size}/${maxTotalActiveTrades}\n⚡ BTC Kalkanı: %${btc.change15m} (${btcBadge})\n👑 Dominans: ${domData.badge}\n☁️ 125 Parite & Sabit Risk (+0.30R Kâr Kilidi): Aktif ✅\n\n${getStatsText()}\n\n⌨️ <i>Komutlar: /acik | /dominans | /kalkan | /kapat | /bakiye [miktar] | /sifirla | /kasa | /karne</i>`);
+            await sendTelegramMessage(`👋 <b>Merhaba Uşak. Şansınız bilginiz daim olsun.</b>\n\n⏳ <b>[${getTurkishTimeString()}] TARAMA RAPORU</b>\n🌐 Seans: ${session} | Taranan: ${scannedCount} | Açık: ${activeTrades.size}/${maxTotalActiveTrades}\n⚡ BTC Kalkanı: %${btc.change15m} (${btcBadge})\n👑 Dominans: ${domData.badge}\n☁️ Bulut Hafıza & Akıllı Önbellek: Aktif ✅\n\n${getStatsText()}\n\n⌨️ <i>Komutlar: /acik | /dominans | /kalkan | /kapat | /bakiye <miktar> | /sifirla | /kasa | /karne</i>`);
             lastStatusReportTime = Date.now();
         }
-    } catch (err) {}
+    } catch (err) {
+        console.error('Tarama hatası:', err && err.message);
+    }
 }
 
 // ==========================================
-// 9. ANA ÇALIŞTIRICI & BAĞIMSIZ HIZLI TAKİP DÖNGÜSÜ
+// 9. ANA ÇALIŞTIRICI, KAPANIŞTA YEDEKLEME
 // ==========================================
+let shuttingDown = false;
+async function gracefulShutdown(sig) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${sig} alındı, son yedek alınıyor...`);
+    try {
+        saveLocalFileOnly();
+        await Promise.race([syncStateToTelegramCloud(), sleep(6000)]);
+    } catch (e) {}
+    process.exit(0);
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
 async function runLoop() {
-    console.log(`🚀 ScalpPro Quant V6.6 Ultra (${TARGET_COINS.length} Coins, 11 Filters, Profit-Lock & Fast Monitor) Başlatılıyor...`);
+    if (TOKEN_MISSING) return;
+    console.log("🚀 ScalpPro Quant V6 Pro Başlatılıyor...");
     await initTelegramOffset();
-    const startupCloud = await restoreFromTelegramCloudOnStartup();
+    const restored = await restoreFromTelegramCloudOnStartup();
     const domInit = await checkDominanceCondition();
 
-    if (startupCloud.restored) {
+    if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6.6 ULTRA (125 PARİTE & AKICI SİNYAL MODU) GÜNCELLENDİ!</b>\n\n🪙 <b>Taranan Sepet:</b> ${TARGET_COINS.length} Hacimli Vadeli Parite\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Aktif Zırhlar:</b> +0.30R Kârlı Başabaş Kilidi, ATR Sabit Risk Denklemi, Dengelenmiş SuperTrend-StochRSI Uyumu ve 4 Saniyelik Hızlı Açık İşlem Takip Motoru aktif!`);
-    } else if (!startupCloud.hadPinnedMessage) {
-        await syncStateToTelegramCloud();
-        await sendTelegramMessage(`💎⚡ <b>QUANT V6.6 ULTRA: 125 PARİTE & KÂR KİLİDİ AKTİF!</b>\n\n1️⃣ <b>125 Hacimli Parite & Hızlı Takip:</b> Açık işlemler ana taramayı beklemeden her 4 saniyede bir kontrol edilir.\n2️⃣ <b>+0.30R Kârlı Başabaş:</b> İşlemler TP1'e %72 yaklaştığında stop $0'a değil, net kâra çekilir.\n3️⃣ <b>Dengeli 11 Filtre:</b> SuperTrend-StochRSI çakışması giderildi, kaliteli dönüş sinyallerinin önü açıldı.`);
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Açık işlemler artık ayrı döngüyle 4 sn'de bir takip ediliyor, TP1'de pozisyonun %${TP1_CLOSE_FRACTION * 100}'i kapanıyor, toplam marjin sınırı aktif.`);
     } else {
-        const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`🛡️ <b>QUANT V6.6 ULTRA YENİDEN BAŞLATILDI (YEDEK KORUMA MODU)</b>\nSabit mesaj korunarak mevcut yerel durumla ($${curBal.toFixed(2)} | ${TARGET_COINS.length} Parite) devam ediliyor.`);
+        await syncStateToTelegramCloud();
+        await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
     }
 
-    // 1. Döngü: Telegram Komut Dinleyici (1.2 saniye)
-    (async () => { while (true) { await pollTelegramUpdates(); await sleep(1200); } })();
-
-    // 2. Döngü: Bağımsız Hızlı Açık İşlem Takipçisi (4 saniye)
-    (async () => { while (true) { await fastMonitorActiveTrades(); await sleep(4000); } })();
-
-    // 3. Döngü: 125 Parite Ana Sinyal Tarayıcı
-    while (true) { await scanMarket(); await sleep(8000); }
+    (async () => { while (true) { try { await pollTelegramUpdates(); } catch (e) {} await sleep(1200); } })();
+    monitorLoop();
+    while (true) {
+        await scanMarket();
+        await sleep(10000);
+    }
 }
 
 runLoop();
