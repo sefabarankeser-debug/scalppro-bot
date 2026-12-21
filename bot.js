@@ -527,6 +527,44 @@ function updateShadowTrades(prices) {
     if (changed && Date.now() - lastExtremeSave > 60000) { lastExtremeSave = Date.now(); saveSignalLogSoon(); }
 }
 
+// ---- Gecikme izi: sinyalden 1/3/5/10/15 dk sonraki fiyat kaydedilir (elle giriş gecikmesini ölçmek için)
+const LATENCY_DELAYS_MIN = [1, 3, 5, 10, 15];
+
+function hasPendingLatency() {
+    const now = Date.now();
+    for (let i = signalLog.length - 1; i >= 0; i--) {
+        const r = signalLog[i];
+        if (now - r.t > 20 * 60 * 1000) break;
+        if (!r.latDone) return true;
+    }
+    return false;
+}
+
+function updateLatencySnapshots(prices) {
+    const now = Date.now();
+    let changed = false;
+    for (let i = signalLog.length - 1; i >= 0; i--) {
+        const r = signalLog[i];
+        const age = now - r.t;
+        if (age > 20 * 60 * 1000) break;
+        if (r.latDone) continue;
+        const price = prices.get(r.sym);
+        if (!r.lat) r.lat = {};
+        let pending = 0;
+        for (const m of LATENCY_DELAYS_MIN) {
+            const key = 'm' + m;
+            if (r.lat[key] !== undefined) continue;
+            const due = m * 60 * 1000;
+            if (age < due) { pending++; continue; }
+            if (age - due > 2 * 60 * 1000) { r.lat[key] = null; changed = true; }   // zamanında alınamadı
+            else if (price) { r.lat[key] = price; changed = true; }
+            else pending++;
+        }
+        if (pending === 0) { r.latDone = true; changed = true; }
+    }
+    if (changed) saveSignalLogSoon();
+}
+
 function mergeSignalLog(arr) {
     if (!Array.isArray(arr)) return 0;
     const have = new Set(signalLog.map(r => r.id));
@@ -2068,7 +2106,8 @@ async function monitorLoop() {
     while (true) {
         try {
             const hasShadow = signalLog.some(r => r.blocked && !r.sDone);
-            if (activeTrades.size > 0 || hasShadow) {
+            const hasLat = hasPendingLatency();
+            if (activeTrades.size > 0 || hasShadow || hasLat) {
                 const prices = await refreshAllPrices(3000);
                 if (activeTrades.size > 0) {
                     const btc = await getBtcCached(20000);
@@ -2080,6 +2119,7 @@ async function monitorLoop() {
                     }
                 }
                 if (hasShadow) updateShadowTrades(prices);
+                if (hasLat) updateLatencySnapshots(prices);
             }
         } catch (e) {
             console.error('Takip döngüsü hatası:', e && e.message);
@@ -2253,7 +2293,7 @@ async function scanMarket() {
             if (quality.score < 3 && !sweepData.bullSweep && !sweepData.bearSweep && !smc.hasOB) continue;
 
             const makeRec = (extra) => Object.assign({
-                id: `${symbol}_${Date.now()}`, ver: 'v4', t: Date.now(), sym: symbol, side, grp: prof.group,
+                id: `${symbol}_${Date.now()}`, ver: 'v4.1', t: Date.now(), sym: symbol, side, grp: prof.group,
                 tier: quality.qualityTier, score: quality.score,
                 entry: currentPrice, slPct: parseFloat(slPct.toFixed(2)), tp1Pct: parseFloat(tp1Pct.toFixed(2)), tp2Pct: parseFloat(tp2Pct.toFixed(2)), fast: isFastRiskFreeMode ? 1 : 0,
                 adx: adxData.adx, strong: adxData.isStrongTrend ? 1 : 0, chop: adxData.isChoppy ? 1 : 0,
@@ -2358,7 +2398,7 @@ async function runLoop() {
 
     if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Sabit pozisyon boyutu (%${FLAT_MARGIN_PCT} marjin, ${FLAT_LEVERAGE}x), hacim ≥${MAX_VOLUME_RATIO}x filtresi (engellenenler sanal takipte), fiyat yolu (MAE/MFE) kaydı ve sinyal kaydının otomatik yedeği aktif.`);
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Gecikme izi kaydı eklendi: her sinyalde fiyat 1, 3, 5, 10 ve 15 dk sonra da kaydediliyor (elle giriş gecikmesini ölçmek için). Diğer ayarlar aynı.`);
     } else {
         await syncStateToTelegramCloud();
         await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
