@@ -70,6 +70,14 @@ const FLAT_LEVERAGE = 10;      // 10x
 // (kapatmak için çok büyük bir sayı yazın, örn. 999)
 const MAX_VOLUME_RATIO = 2.0;
 
+// MEME grubu: gerçek işlem AÇILMAZ, sadece sanal takip edilir (3 ayrı bakışta eksi çıktı; yanılmışsak sonucu görürüz).
+// (false yaparsanız memeler tekrar gerçek açılır)
+const BLOCK_MEME = true;
+
+// Fiyat yolu kaydı: her işlem için bu aralıkla fiyat (işlem yönünde % olarak) saklanır
+const PATH_INTERVAL_MS = 5 * 60 * 1000;
+const PATH_MAX_POINTS = 76;
+
 // ==========================================
 // 2. ADAPTİF PROFİLLER VE SEÇİCİ SEPET
 // ==========================================
@@ -467,11 +475,23 @@ const round2 = (x) => parseFloat(Number(x).toFixed(2));
 let lastExtremeSave = 0;
 
 // Açık gerçek işlemin fiyat yolunu kaydeder: mae = en kötü, mfe = en iyi nokta (giriş fiyatına göre %, yön düzeltmeli)
+// Her PATH_INTERVAL_MS'de bir, işlem yönündeki % değişimi kayda ekler (çıkış kurallarını sonradan test etmek için)
+function samplePath(r, curPct) {
+    const now = Date.now();
+    if (!r.pth) { r.pth = []; r.pthT = r.t; }
+    if (now - r.pthT >= PATH_INTERVAL_MS && r.pth.length < PATH_MAX_POINTS) {
+        r.pth.push(round2(curPct));
+        r.pthT = now;
+        return true;
+    }
+    return false;
+}
+
 function updateLogExtremes(symbol, curPct) {
     for (let i = signalLog.length - 1; i >= 0; i--) {
         const r = signalLog[i];
         if (r.sym === symbol && !r.closed && !r.blocked && (Date.now() - r.t) < 7 * 60 * 60 * 1000) {
-            let changed = false;
+            let changed = samplePath(r, curPct);
             if (curPct > (r.mfe || 0)) { r.mfe = round2(curPct); changed = true; }
             if (curPct < (r.mae || 0)) { r.mae = round2(curPct); changed = true; }
             if (changed && Date.now() - lastExtremeSave > 60000) { lastExtremeSave = Date.now(); saveSignalLogSoon(); }
@@ -503,6 +523,7 @@ function updateShadowTrades(prices) {
         if (!price) continue;
         const dir = r.side === 'LONG' ? 1 : -1;
         const cur = dir * ((price - r.entry) / r.entry) * 100;
+        if (samplePath(r, cur)) changed = true;
         if (cur > (r.mfe || 0)) { r.mfe = round2(cur); changed = true; }
         if (cur < (r.mae || 0)) { r.mae = round2(cur); changed = true; }
 
@@ -563,6 +584,49 @@ function updateLatencySnapshots(prices) {
         if (pending === 0) { r.latDone = true; changed = true; }
     }
     if (changed) saveSignalLogSoon();
+}
+
+// ---- Hayalet takip: erken başabaş koruması tetiklenince, "koruma olmasaydı" senaryosu (orijinal stop) sanal olarak sürdürülür
+function startGhost(symbol) {
+    for (let i = signalLog.length - 1; i >= 0; i--) {
+        const r = signalLog[i];
+        if (r.sym === symbol && !r.closed && !r.blocked && (Date.now() - r.t) < 7 * 60 * 60 * 1000) {
+            if (!r.ghost) { r.ghost = { t: Date.now(), st: 0, done: false }; saveSignalLogSoon(); }
+            return;
+        }
+    }
+}
+
+function updateGhostTrades(prices) {
+    const now = Date.now();
+    let changed = false;
+    for (const r of signalLog) {
+        const g = r.ghost;
+        if (!g || g.done || !r.slPct) continue;
+        const price = prices.get(r.sym);
+        if (!price) continue;
+        const dir = r.side === 'LONG' ? 1 : -1;
+        const cur = dir * ((price - r.entry) / r.entry) * 100;
+        const costR = (ROUND_TRIP_COST * 100) / r.slPct;
+        const extraR = (STOP_EXTRA_SLIPPAGE * 100) / r.slPct;
+        const tp1R = r.tp1Pct / r.slPct;
+        const tp2Pct = r.tp2Pct || r.tp1Pct * 2;
+        const tp2R = tp2Pct / r.slPct;
+        const finish = (res, R) => { g.done = true; g.res = res; g.R = round2(R); changed = true; saveSignalLogSoon(); };
+
+        if (g.st === 0) {
+            if (cur <= -r.slPct) finish('STOP', -1 - costR - extraR);
+            else if (cur >= r.tp1Pct) { g.st = 1; changed = true; }
+        } else {
+            if (cur >= tp2Pct) finish('TP2', 0.5 * tp1R + 0.5 * tp2R - costR);
+            else if (cur <= 0) finish('BREAKEVEN', 0.5 * tp1R - costR - 0.5 * extraR);
+        }
+        if (!g.done && now - r.t > 6 * 60 * 60 * 1000) {
+            const curR = cur / r.slPct;
+            finish('TIMEOUT', g.st === 0 ? (curR - costR) : (0.5 * tp1R + 0.5 * curR - costR));
+        }
+    }
+    if (changed && Date.now() - lastExtremeSave > 60000) { lastExtremeSave = Date.now(); saveSignalLogSoon(); }
 }
 
 function mergeSignalLog(arr) {
@@ -1850,20 +1914,43 @@ async function sendFilterReport(replyToId = null) {
     msg += `\n<b>Profil:</b>\n`;
     for (const g of ['MAJOR', 'MEME', 'VOLATILE_ALT']) msg += `${g}: ${fmt(sum(closed.filter(r => r.grp === g)))}\n`;
 
-    const sh = signalLog.filter(r => r.blocked);
-    const shDone = sh.filter(r => r.sDone);
-    msg += `\n🚫 <b>Engellenen sinyaller (hacim ≥ ${MAX_VOLUME_RATIO}x), sanal takip:</b>\n`;
-    if (sh.length === 0) {
+    const reasons = [['VOL', `hacim ≥ ${MAX_VOLUME_RATIO}x`], ['MEME', 'MEME grubu']];
+    msg += `\n🚫 <b>Engellenen sinyaller, sanal takip:</b>\n`;
+    if (!signalLog.some(r => r.blocked)) {
         msg += `Henüz engellenen sinyal yok.\n`;
     } else {
-        let w = 0, l = 0, sumR = 0;
-        for (const r of shDone) {
-            const win = (r.sStage >= 1) || (r.sResult === 'TIMEOUT' && (r.sR || 0) >= 0);
-            if (win) w++; else l++;
-            sumR += r.sR || 0;
+        for (const [code, label] of reasons) {
+            const sh = signalLog.filter(r => r.blocked === code);
+            if (sh.length === 0) continue;
+            const shDone = sh.filter(r => r.sDone);
+            let w = 0, l = 0, sumR = 0;
+            for (const r of shDone) {
+                const win = (r.sStage >= 1) || (r.sResult === 'TIMEOUT' && (r.sR || 0) >= 0);
+                if (win) w++; else l++;
+                sumR += r.sR || 0;
+            }
+            const slots = new Set(shDone.map(r => Math.floor(r.t / 900000))).size;
+            msg += `• <b>${label}:</b> toplam ${sh.length} | sonuçlanan ${shDone.length} (${slots} farklı mum; ${w} kâra geçti, ${l} stop)` + (shDone.length ? ` | ort ${sumR / shDone.length >= 0 ? '+' : ''}${(sumR / shDone.length).toFixed(2)}R` : '') + `\n`;
         }
-        msg += `Toplam ${sh.length} | sonuçlanan ${shDone.length} (${w} kâra geçti, ${l} stop)` + (shDone.length ? ` | ort ${sumR / shDone.length >= 0 ? '+' : ''}${(sumR / shDone.length).toFixed(2)}R` : '') + `\n`;
-        msg += `<i>Bunlar gerçek açılmadı. Filtre doğruysa buradaki sonuç gerçek işlemlerden belirgin kötü olmalı.</i>\n`;
+        msg += `<i>Bunlar gerçek açılmadı. Engel doğruysa buradaki sonuç gerçek işlemlerden kötü olmalı.</i>\n`;
+    }
+
+    // Erken başabaş koruması: korumalı gerçek sonuç ile korumasız sanal sonuç karşılaştırması
+    const gh = signalLog.filter(r => r.ghost);
+    const ghDone = gh.filter(r => r.ghost.done && r.closed && r.risk > 0);
+    msg += `\n🛡️ <b>Erken başabaş koruması:</b>\n`;
+    if (gh.length === 0) {
+        msg += `Henüz koruma tetiklenmedi (veri bekleniyor).\n`;
+    } else if (ghDone.length === 0) {
+        msg += `${gh.length} işlemde tetiklendi, sonuçlar bekleniyor.\n`;
+    } else {
+        const realR = ghDone.reduce((x, r) => x + r.pnl / r.risk, 0) / ghDone.length;
+        const ghostR = ghDone.reduce((x, r) => x + r.ghost.R, 0) / ghDone.length;
+        const diff = realR - ghostR;
+        msg += `${ghDone.length} işlem karşılaştırıldı (${gh.length - ghDone.length} bekliyor)\n`;
+        msg += `Korumalı (gerçek): ort ${realR >= 0 ? '+' : ''}${realR.toFixed(2)}R | Korumasız (sanal): ort ${ghostR >= 0 ? '+' : ''}${ghostR.toFixed(2)}R\n`;
+        msg += diff >= 0 ? `✅ Koruma işlem başına yaklaşık +${diff.toFixed(2)}R kazandırıyor.\n` : `⚠️ Koruma işlem başına yaklaşık ${diff.toFixed(2)}R kaybettiriyor.\n`;
+        if (ghDone.length < 20) msg += `<i>Örnek az (${ghDone.length}/20), henüz karar vermeyin.</i>\n`;
     }
 
     msg += `\n💡 <i>Bir filtrede "Var" ile "Yok" arasında belirgin fark yoksa o filtre değer katmıyor demektir.</i>`;
@@ -2023,6 +2110,7 @@ async function checkActiveTrades(symbol, price, btc) {
         if ((tp1Pct > 0 && curPct >= tp1Pct * 0.70) || (curPct >= 0.50 && btcAdverse)) {
             trade.shockProtected = true;
             trade.sl = trade.entry;
+            startGhost(symbol);
             saveWalletState();
             await sendTelegramMessage(`⚡🛡️ <b>ERKEN BAŞABAŞ (RİSK-FREE) KORUMASI | #${cleanSymbol}/USDT</b>\nFiyat hedefe yaklaştı (+%${curPct.toFixed(2)}), stop giriş seviyesine ($${formatPrice(trade.entry, trade.entry)}) çekildi!`);
             return;
@@ -2105,7 +2193,7 @@ async function checkActiveTrades(symbol, price, btc) {
 async function monitorLoop() {
     while (true) {
         try {
-            const hasShadow = signalLog.some(r => r.blocked && !r.sDone);
+            const hasShadow = signalLog.some(r => (r.blocked && !r.sDone) || (r.ghost && !r.ghost.done));
             const hasLat = hasPendingLatency();
             if (activeTrades.size > 0 || hasShadow || hasLat) {
                 const prices = await refreshAllPrices(3000);
@@ -2118,7 +2206,7 @@ async function monitorLoop() {
                         await checkActiveTrades(sym, price, btc);
                     }
                 }
-                if (hasShadow) updateShadowTrades(prices);
+                if (hasShadow) { updateShadowTrades(prices); updateGhostTrades(prices); }
                 if (hasLat) updateLatencySnapshots(prices);
             }
         } catch (e) {
@@ -2293,7 +2381,7 @@ async function scanMarket() {
             if (quality.score < 3 && !sweepData.bullSweep && !sweepData.bearSweep && !smc.hasOB) continue;
 
             const makeRec = (extra) => Object.assign({
-                id: `${symbol}_${Date.now()}`, ver: 'v4.1', t: Date.now(), sym: symbol, side, grp: prof.group,
+                id: `${symbol}_${Date.now()}`, ver: 'v5', t: Date.now(), sym: symbol, side, grp: prof.group,
                 tier: quality.qualityTier, score: quality.score,
                 entry: currentPrice, slPct: parseFloat(slPct.toFixed(2)), tp1Pct: parseFloat(tp1Pct.toFixed(2)), tp2Pct: parseFloat(tp2Pct.toFixed(2)), fast: isFastRiskFreeMode ? 1 : 0,
                 adx: adxData.adx, strong: adxData.isStrongTrend ? 1 : 0, chop: adxData.isChoppy ? 1 : 0,
@@ -2311,6 +2399,12 @@ async function scanMarket() {
             // Aşırı hacim filtresi: sinyal açılmaz, sonucu sanal olarak takip edilir (/filtre raporunda görünür)
             if (volData.ratio >= MAX_VOLUME_RATIO) {
                 registerShadowSignal(makeRec({ blocked: 'VOL' }));
+                continue;
+            }
+
+            // MEME grubu: gerçek açılmaz, sanal takip
+            if (BLOCK_MEME && prof.group === 'MEME') {
+                registerShadowSignal(makeRec({ blocked: 'MEME' }));
                 continue;
             }
 
@@ -2398,7 +2492,7 @@ async function runLoop() {
 
     if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> Gecikme izi kaydı eklendi: her sinyalde fiyat 1, 3, 5, 10 ve 15 dk sonra da kaydediliyor (elle giriş gecikmesini ölçmek için). Diğer ayarlar aynı.`);
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> MEME grubu artık gerçek açılmıyor (sanal takipte). Her işlem için 5 dk'lık fiyat yolu kaydediliyor. Erken başabaş korumasında 'koruma olmasaydı' senaryosu sanal olarak izleniyor. Diğer ayarlar aynı.`);
     } else {
         await syncStateToTelegramCloud();
         await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
