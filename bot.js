@@ -174,6 +174,7 @@ let cloudSyncTimer = null;
 let lastSavedAt = 0;
 let stateLoaded = false;
 let logBackupFileId = null;   // Telegram'a yedeklenen son sinyal kaydı dosyası
+let lsBackupFileId = null;    // Telegram'a yedeklenen kâğıt üstü test (/ls) kayıt dosyası
 
 // Olay tipleri:
 //  TP1, MANUAL_WIN        -> kazanç sayılır
@@ -277,6 +278,7 @@ function buildCloudObject(keepN) {
         mem: collectMemEntries().map(([k, v]) => [k.replace('USDT', ''), v]),
         cMsgId: cloudMessageId,
         lf: logBackupFileId,
+        lsf: lsBackupFileId,
         maxSide: maxSameSideTrades,
         maxTotal: maxTotalActiveTrades
     };
@@ -319,6 +321,7 @@ function applyCloudObject(p) {
     }
     if (p.cMsgId) cloudMessageId = p.cMsgId;
     if (p.lf) logBackupFileId = p.lf;
+    if (p.lsf) lsBackupFileId = p.lsf;
     if (p.maxSide && p.maxSide >= 1) maxSameSideTrades = p.maxSide;
     if (p.maxTotal && p.maxTotal >= 1) maxTotalActiveTrades = p.maxTotal;
     if (Array.isArray(p.act)) {
@@ -342,6 +345,7 @@ function saveLocalFileOnly() {
             activeTrades: Array.from(activeTrades.entries()),
             cloudMessageId,
             logBackupFileId,
+            lsBackupFileId,
             maxSameSideTrades,
             maxTotalActiveTrades,
             mem: collectMemEntries()
@@ -362,6 +366,7 @@ function loadWalletState() {
             if (parsed.customStartingBalance) customStartingBalance = parsed.customStartingBalance;
             if (parsed.cloudMessageId) cloudMessageId = parsed.cloudMessageId;
             if (parsed.logBackupFileId) logBackupFileId = parsed.logBackupFileId;
+            if (parsed.lsBackupFileId) lsBackupFileId = parsed.lsBackupFileId;
             if (parsed.maxSameSideTrades) maxSameSideTrades = parsed.maxSameSideTrades;
             if (parsed.maxTotalActiveTrades) maxTotalActiveTrades = parsed.maxTotalActiveTrades;
             if (Array.isArray(parsed.activeTrades)) {
@@ -1974,6 +1979,7 @@ async function handleSingleTelegramCommand(message) {
     }
     if (normTxt.startsWith('/backtest') || normTxt.startsWith('backtest')) return btHandleCommand(rawTxt, msgId);
     if (normTxt.startsWith('/veri') || normTxt === 'veri' || normTxt.startsWith('veri ')) return dxHandleCommand(rawTxt, msgId);
+    if (/^\/?(ls|kalabalik)(@\w+)?(\s|$)/.test(normTxt)) return lspHandleCommand(rawTxt, msgId);
     if (normTxt === 'dip' || normTxt === '/dip') return scanExtremes('DIP', msgId);
     if (normTxt === 'tepe' || normTxt === '/tepe') return scanExtremes('TEPE', msgId);
 
@@ -2036,7 +2042,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -3743,6 +3749,593 @@ async function dxHandleCommand(rawTxt, msgId) {
 }
 
 // ==========================================
+// 12. KALABALIK TERSLEME: KÂĞIT ÜSTÜ TEST (/ls)
+// ==========================================
+// Fikir (geçmiş veri araştırmasından): Bybit'te hesapların çoğunun SHORT tuttuğu coinler sonraki haftalarda ortalamada daha iyi,
+// çoğunun LONG tuttuğu coinler daha kötü gitti (2023-05 → 2026-12 geçmişinde; 2026'da zayıfladı, kanıt henüz kesin değil).
+// Bu bölüm fikri GERÇEK PARA OLMADAN, canlı veriyle sınar: her 7 günde bir listeyi çıkarır ve sanal kasayı tutar.
+//  - Emir VERMEZ, borsa anahtarı KULLANMAZ; yalnızca herkese açık fiyat / uzun-kısa oranı / fonlama verisini okur.
+//  - Canlı sinyal motoruna, kasaya ve açık işlemlere DOKUNMAZ.
+// İki sanal portföy yan yana izlenir (aynı kural, aynı fiyatlar):
+//  TAM SEPET : araştırmadaki sepet. 4 ayar (son 3 veya 7 günün ort. oranı; en güncel veya 1 gün eski), her ayarda evrenin en düşük %20'si UZUN,
+//              en yüksek %20'si KISA; 4 ayarın ağırlıkları ortalanır (yaklaşık 18+18 coin).
+//  SADE LİSTE: 4 ortalamanın ortalamasına göre en düşük 8 coin UZUN, en yüksek 8 coin KISA (elle uygulaması kolay).
+// Muhasebe: 7 gün al-tut (hafta içinde yeniden dengeleme yok), tek yön %0.07 maliyet (komisyon + kayma), Bybit fonlama ödemeleri dahil.
+const LSP_FILE = path.join(DATA_DIR, 'ls_kagit_test.json');
+const LSP_DAY = 86400000;
+const LSP_CYCLE_MS = 7 * LSP_DAY;
+const LSP_EQUITY0 = 1000;
+const LSP_COST_SIDE = 0.0007;
+const LSP_Q = 0.2;
+const LSP_K = 8;
+const LSP_MIN_N = 10;
+const LSP_CFGS = [[0, 3], [0, 7], [1, 3], [1, 7]];     // [gecikme (0 = en güncel gün), pencere (gün)]
+const LSP_MAX_SNAPS = 60;
+const LSP_MAX_WEEKS = 300;
+const LSP_GAP_MS = 40;                                   // istekler arası bekleme (Bybit istek sınırına saygı)
+let lsp = null;                                          // test durumu (kalıcı)
+let lspBusy = false;
+let lspRetryAt = 0;
+let lspFailCount = 0;
+let lspRestoreFailed = false;
+let lspLocalCorrupt = false;
+let lspBackupSeq = 0;
+let lspBackupRetryAt = 0;
+
+// ---------- Saf hesaplar (borsa/ağ gerektirmez; ayrı test edilir) ----------
+// Günlük etiketlerden ([[ts, oran], ...]) pencere ortalaması. Hücre = UTC gün. j0 = bugünün hücresi.
+// lag=0: [j0-m+1 .. j0] ; lag=1: [j0-m .. j0-1]. Araştırmadaki kural: pencerede en az max(1, floor(m/2)) gözlem gerekir.
+function lspWindowMean(labels, j0, lag, m) {
+    const lo = j0 - lag - m + 1, hi = j0 - lag;
+    let s = 0, c = 0;
+    const seen = new Set();
+    for (const [ts, v] of labels) {
+        const j = Math.floor(ts / LSP_DAY);
+        if (j < lo || j > hi || seen.has(j)) continue;
+        seen.add(j); s += v; c++;
+    }
+    return c >= Math.max(1, Math.floor(m / 2)) ? s / c : null;
+}
+
+function lspMeansFor(labels, j0) {
+    if (!Array.isArray(labels) || labels.length === 0) return null;
+    return LSP_CFGS.map(([lag, m]) => lspWindowMean(labels, j0, lag, m));
+}
+
+const lspCmp = (a, b) => (a.s - b.s) || (a.sym < b.sym ? -1 : (a.sym > b.sym ? 1 : 0));
+
+// coins: { SYM: { price, labels } }  ->  hedef ağırlıklar (brüt 1: uzun +0.5, kısa -0.5) ve evren satırları
+function lspComputeTargets(coins, nowMs) {
+    const j0 = Math.floor(nowMs / LSP_DAY);
+    const rows = [];
+    for (const sym of Object.keys(coins)) {
+        const c = coins[sym];
+        if (!c || !(c.price > 0)) continue;
+        const means = lspMeansFor(c.labels, j0);
+        let comb = null;
+        if (means && means.every(v => v !== null)) comb = means.reduce((a, b) => a + b, 0) / 4;
+        rows.push({ sym, price: c.price, means, comb });
+    }
+    const full = {};
+    const nValid = [];
+    let used = 0;
+    for (let ci = 0; ci < LSP_CFGS.length; ci++) {
+        const valid = rows.filter(r => r.means && r.means[ci] !== null).map(r => ({ sym: r.sym, s: -r.means[ci] }));
+        nValid.push(valid.length);
+        if (valid.length < LSP_MIN_N) continue;
+        valid.sort(lspCmp);                                  // artan skor: en yüksek oran (KISA) başta, en düşük oran (UZUN) sonda
+        const nq = Math.max(1, Math.round(valid.length * LSP_Q));
+        for (const x of valid.slice(0, nq)) full[x.sym] = (full[x.sym] || 0) - 0.5 / nq;
+        for (const x of valid.slice(valid.length - nq)) full[x.sym] = (full[x.sym] || 0) + 0.5 / nq;
+        used++;
+    }
+    if (used > 0) for (const s of Object.keys(full)) full[s] /= used;
+    for (const s of Object.keys(full)) if (Math.abs(full[s]) < 1e-15) delete full[s];
+    const simple = {};
+    const v2 = rows.filter(r => r.comb !== null).map(r => ({ sym: r.sym, s: -r.comb }));
+    if (v2.length >= Math.max(LSP_MIN_N, 2 * LSP_K)) {
+        v2.sort(lspCmp);
+        for (const x of v2.slice(0, LSP_K)) simple[x.sym] = -0.5 / LSP_K;
+        for (const x of v2.slice(v2.length - LSP_K)) simple[x.sym] = 0.5 / LSP_K;
+    }
+    return { full, simple, rows, nValid, used };
+}
+
+// Önceki haftanın evren kaydından (satır: [sym, fiyat, o30, o70, o31, o71]) kademe getirileri: düşük oran → yüksek oran, 5 eşit grup
+function lspQuintiles(prevRows, prices) {
+    const list = [];
+    for (const r of prevRows) {
+        const comb = (r[2] !== null && r[3] !== null && r[4] !== null && r[5] !== null) ? (r[2] + r[3] + r[4] + r[5]) / 4 : null;
+        const pn = prices.get(r[0]);
+        if (comb === null || !(pn > 0) || !(r[1] > 0)) continue;
+        list.push({ s: comb, sym: r[0], ret: pn / r[1] - 1 });
+    }
+    if (list.length < 25) return null;
+    list.sort((a, b) => (a.s - b.s) || (a.sym < b.sym ? -1 : 1));
+    const g = [[], [], [], [], []];
+    list.forEach((x, i) => g[Math.min(4, Math.floor(i * 5 / list.length))].push(x.ret));
+    const med = (a) => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
+    return { m: g.map(a => a.reduce((x, y) => x + y, 0) / a.length), d: g.map(med), n: g.map(a => a.length) };
+}
+
+// Bir portföyün haftalık kapanışı: kâr/zarar + fonlama. fundMap: sym -> [[ts, oran], ...] (hafta içi ödemeler)
+function lspSettle(pf, prices, fundMap) {
+    let pnl = 0, fund = 0;
+    const missing = [];
+    for (const sym of Object.keys(pf.pos)) {
+        const p = pf.pos[sym];
+        let pn = prices.get(sym);
+        if (!(pn > 0)) { pn = p.entry; missing.push(sym); }
+        pnl += p.q * (pn - p.entry);
+        const fl = fundMap.get(sym);
+        if (fl && fl.length) { const pm = (p.entry + pn) / 2; for (const x of fl) fund += p.q * pm * x[1]; }
+    }
+    return { pnl, fund, missing };
+}
+
+// Hedef ağırlıklara geçiş: işlem hacmi (hedef nominal - eldeki nominal), maliyeti ve yeni pozisyonlar
+function lspTrade(pf, targets, prices, eqBase) {
+    let trade = 0;
+    const newPos = {};
+    const all = new Set([...Object.keys(pf.pos), ...Object.keys(targets)]);
+    for (const s of all) {
+        const pNow = prices.get(s);
+        const px = pNow > 0 ? pNow : (pf.pos[s] ? pf.pos[s].entry : 0);
+        const cur = pf.pos[s] ? pf.pos[s].q * px : 0;
+        const tgt = (targets[s] || 0) * eqBase;
+        trade += Math.abs(tgt - cur);
+        if (targets[s] && pNow > 0) newPos[s] = { q: tgt / pNow, entry: pNow, w: targets[s] };
+    }
+    return { cost: trade * LSP_COST_SIDE, trade, newPos };
+}
+
+// ---------- Veri çekme (yalnız herkese açık Bybit uçları; fiyat için Binance yedeği) ----------
+async function lspGetRetry(url) {
+    for (let a = 0; a < 4; a++) {
+        const r = await btGet(url, 15000);
+        if (r.status === 200 && r.json) {
+            if (r.json.retCode === 10006 || r.json.retCode === 10016 || r.json.retCode === 10018) { await sleep(2000 * (a + 1)); continue; }
+            return r;
+        }
+        if (r.status === 429 || r.status === 418) { await sleep(1500 * (a + 1) * (a + 1)); continue; }
+        if (r.status >= 400 && r.status < 500 && r.status !== 403) return r;
+        await sleep(500 * (a + 1));
+    }
+    return null;
+}
+
+async function lspFetchPrices() {
+    const m = new Map();
+    const r = await lspGetRetry('https://api.bybit.com/v5/market/tickers?category=linear');
+    if (r && r.json && r.json.retCode === 0 && r.json.result && Array.isArray(r.json.result.list)) {
+        for (const it of r.json.result.list) { const p = parseFloat(it.lastPrice); if (it.symbol && p > 0) m.set(it.symbol, p); }
+    }
+    if (m.size >= 30) return m;
+    m.clear();
+    const b = await lspGetRetry('https://fapi.binance.com/fapi/v1/ticker/price');
+    if (b && Array.isArray(b.json)) for (const it of b.json) { const p = parseFloat(it.price); if (it.symbol && p > 0) m.set(it.symbol, p); }
+    return m;
+}
+
+// [[ts, buyRatio], ...] (yeniden eskiye). Coin Bybit'te yoksa [], istek başarısızsa null.
+async function lspFetchLabels(sym) {
+    const r = await lspGetRetry(`https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=${sym}&period=1d&limit=14`);
+    if (!r || !r.json) return null;
+    if (r.json.retCode === 10001) return [];
+    if (r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) return null;
+    const out = [];
+    for (const it of r.json.result.list) {
+        const ts = Number(it.timestamp), v = Number(it.buyRatio);
+        if (ts > 0 && v > 0.02 && v <= 1) out.push([ts, v]);
+    }
+    out.sort((a, b) => b[0] - a[0]);
+    return out;
+}
+
+async function lspFetchFunding(sym, t0, t1) {
+    const r = await lspGetRetry(`https://api.bybit.com/v5/market/funding/history?category=linear&symbol=${sym}&endTime=${t1}&limit=200`);
+    if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) return null;
+    const out = [];
+    for (const it of r.json.result.list) {
+        const ts = Number(it.fundingRateTimestamp), f = Number(it.fundingRate);
+        if (ts > t0 && ts <= t1 && !Number.isNaN(f)) out.push([ts, f]);
+    }
+    return out;
+}
+
+async function lspPool(items, worker, conc = 4) {
+    const out = new Array(items.length);
+    let next = 0;
+    const run = async () => {
+        while (true) {
+            const i = next++;
+            if (i >= items.length) return;
+            try { out[i] = await worker(items[i], i); } catch (e) { out[i] = null; }
+            if (LSP_GAP_MS > 0) await sleep(LSP_GAP_MS);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(conc, items.length) }, run));
+    return out;
+}
+
+// ---------- Durum, kalıcılık ----------
+function lspNewPf() { return { equity: LSP_EQUITY0, peak: LSP_EQUITY0, maxDD: 0, pos: {} }; }
+function lspNewState() {
+    return { v: 1, active: true, createdAt: Date.now(), startedAt: 0, nextAt: Date.now() + 2 * 60000, savedAt: 0, backupPending: false,
+        pf: { full: lspNewPf(), simple: lspNewPf() }, weeks: [], snaps: [], lastT: 0 };
+}
+
+function lspSaveLocal() {
+    if (!lsp) return;
+    try {
+        lsp.savedAt = Date.now();
+        const tmp = LSP_FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(lsp), 'utf8');
+        fs.renameSync(tmp, LSP_FILE);
+    } catch (e) {}
+}
+
+function lspValidState(j) {
+    return j && typeof j === 'object' && j.v === 1 && j.pf && j.pf.full && j.pf.simple && typeof j.pf.full.pos === 'object' && typeof j.pf.simple.pos === 'object' && Array.isArray(j.weeks) && Array.isArray(j.snaps);
+}
+
+function lspLoadLocal() {
+    lspLocalCorrupt = false;
+    try {
+        if (fs.existsSync(LSP_FILE)) {
+            let j = null;
+            try { j = JSON.parse(fs.readFileSync(LSP_FILE, 'utf8')); } catch (e) {}
+            if (lspValidState(j)) return j;
+            lspLocalCorrupt = true;
+            try { fs.renameSync(LSP_FILE, LSP_FILE + '.bozuk'); } catch (e) {}      // bozuk dosya silinmez, yan tarafa alınır
+        }
+    } catch (e) {}
+    return null;
+}
+
+async function lspRestoreFromFileId(fileId) {
+    try {
+        if (!fileId) return null;
+        const info = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`, {}, 8000);
+        if (!info || !info.ok || !info.result || !info.result.file_path) return null;
+        const j = await fetchJSON(`https://api.telegram.org/file/bot${TELEGRAM_TOKEN}/${info.result.file_path}`, {}, 20000);
+        return lspValidState(j) ? j : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Yedek: durum dosyası sohbete belge olarak gönderilir; dosya kimliği bulut hafızaya yazılır (deploy sonrası geri yüklenir)
+async function lspBackupToTelegram(caption) {
+    if (!lsp) return false;
+    const my = ++lspBackupSeq;
+    lspBackupRetryAt = Date.now() + 10 * 60000;
+    const body = JSON.stringify(Object.assign({}, lsp, { backupPending: false }));   // belgenin kendisi "yedeklendi" durumunda yazılır
+    lsp.backupPending = true;
+    lspSaveLocal();
+    const res = await sendTelegramDocument('ls_kagit_test_yedek.json', body, caption);
+    if (res && res.document && res.document.file_id) {
+        if (my === lspBackupSeq && lsp) {                    // daha yeni bir yedek başladıysa onun sonucu geçerlidir
+            lsBackupFileId = res.document.file_id;
+            lsp.backupPending = false;
+            lspSaveLocal();
+            saveLocalFileOnly();
+            await syncStateToTelegramCloud();
+        }
+        return true;
+    }
+    return false;
+}
+
+async function lspFlushBackup() {
+    try { if (lsp && lsp.backupPending) await lspBackupToTelegram('💾 Kâğıt üstü test yedeği (deploy öncesi)'); } catch (e) {}
+}
+
+async function lspInit() {
+    lsp = lspLoadLocal();
+    if (!lsp && lsBackupFileId) {
+        const j = await lspRestoreFromFileId(lsBackupFileId);
+        if (j) { lsp = j; lspSaveLocal(); console.log(`🧪 Kâğıt üstü test yedekten geri yüklendi (${lsp.weeks.length} hafta)`); }
+        else lspRestoreFailed = true;
+    }
+    if (lsp) {
+        if (lsp.backupPending) lspBackupToTelegram('💾 Kâğıt üstü test yedeği').catch(() => {});
+        return;
+    }
+    if (lspLocalCorrupt) lspRestoreFailed = true;
+    if (lspRestoreFailed) {
+        await sendTelegramMessage(`⚠️ <b>Kâğıt üstü test kaydı okunamadı</b> (${lspLocalCorrupt ? 'yerel dosya bozuk' : 'Telegram yedeği alınamadı'}).\nEski kaydı kaybetmemek için yeni test otomatik başlatılmadı. Yeni bir test başlatmak isterseniz: <b>/ls baslat</b>`);
+        return;
+    }
+    lsp = lspNewState();            // ilk kurulum: otomatik başlar (ilk liste ~2 dk sonra; açılış taramasıyla çakışmasın)
+    lspSaveLocal();
+}
+
+// ---------- Biçimlendirme ----------
+const lspName = (s) => btEsc(String(s).replace(/USDT$/, ''));
+const lspPct = (x, d = 2) => (x >= 0 ? '+' : '') + (x * 100).toFixed(d) + '%';
+const lspUsd = (x) => '$' + x.toFixed(2);
+const lsp2 = (n) => String(n).padStart(2, '0');
+const lspTR = (t) => new Date(t + 3 * 3600000);          // Türkiye sabit UTC+3 (yaz saati yok); yerel ayar/ICU'ya bağlı değil
+const lspDate = (t) => { const d = lspTR(t); return `${lsp2(d.getUTCDate())}.${lsp2(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${lsp2(d.getUTCHours())}:${lsp2(d.getUTCMinutes())}`; };
+const lspShort = (t) => { const d = lspTR(t); return `${lsp2(d.getUTCDate())}.${lsp2(d.getUTCMonth() + 1)}`; };
+const lspDur = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d > 0 ? `${d} g ${h} sa` : `${h} sa ${m % 60} dk`; };
+
+function lspSideLists(pf) {
+    const L = [], S = [];
+    for (const [sym, p] of Object.entries(pf.pos)) (p.q > 0 ? L : S).push([sym, p]);
+    const key = (a, b) => (Math.abs(b[1].w) - Math.abs(a[1].w)) || (a[0] < b[0] ? -1 : 1);
+    L.sort(key); S.sort(key);
+    return { L, S };
+}
+
+// ---------- Haftalık yeniden dengeleme ----------
+async function lspRebalance() {
+    const st = lsp;                                           // bu çalışma sırasında kayıt nesnesi değiştirilirse (sıfırlama) işlem iptal edilir
+    const now = Date.now();
+    const prices = await lspFetchPrices();
+    if (!prices || prices.size < 30) throw new Error('fiyatlar alınamadı');
+    const universe = TARGET_COINS.filter(s => prices.has(s));
+    const labelsArr = await lspPool(universe, (s) => lspFetchLabels(s));
+    const coins = {};
+    let fail = 0, withLs = 0;
+    universe.forEach((s, i) => {
+        const lab = labelsArr[i];
+        if (lab === null || lab === undefined) { fail++; return; }
+        coins[s] = { price: prices.get(s), labels: lab };
+        if (lab.length) withLs++;
+    });
+    if (fail > universe.length * 0.4) throw new Error(`uzun/kısa oranı ${fail}/${universe.length} coin için alınamadı`);
+    if (withLs < 30) throw new Error(`yeterli oran verisi yok (${withLs} coin)`);
+    const T = lspComputeTargets(coins, now);
+    if (T.used === 0 || Object.keys(T.full).length === 0) throw new Error('hedef liste kurulamadı (yetersiz veri)');
+    if (Object.keys(T.simple).length === 0) throw new Error('sade liste kurulamadı (yetersiz veri)');
+
+    const first = lsp.lastT === 0;
+    const t0 = lsp.lastT;
+    // önceki dönemin kapanışı: fonlama ödemeleri (yalnız eldeki coinler)
+    const held = new Set([...Object.keys(lsp.pf.full.pos), ...Object.keys(lsp.pf.simple.pos)]);
+    const fundMap = new Map();
+    let fundMiss = 0;
+    if (!first && held.size) {
+        const hs = Array.from(held);
+        const fr = await lspPool(hs, (s) => lspFetchFunding(s, t0, now));
+        hs.forEach((s, i) => { if (fr[i]) fundMap.set(s, fr[i]); else fundMiss++; });
+    }
+    const rec = { n: lsp.weeks.length + 1, t0, t1: now, days: first ? 0 : (now - t0) / LSP_DAY, fundMiss, miss: [] };
+    const pfNew = JSON.parse(JSON.stringify(lsp.pf));          // kopya üzerinde çalış; hata olursa gerçek kayıt bozulmaz
+    for (const key of ['full', 'simple']) {
+        const pf = pfNew[key];
+        let r = { r: 0, pnl: 0, fund: 0, cost: 0 };
+        const eq0 = pf.equity;
+        let eq1 = eq0;
+        if (!first) {
+            const st = lspSettle(pf, prices, fundMap);
+            eq1 = eq0 + st.pnl - st.fund;
+            r.pnl = st.pnl; r.fund = st.fund;
+            for (const s of st.missing) if (!rec.miss.includes(s)) rec.miss.push(s);
+        }
+        const tr = lspTrade(pf, T[key], prices, eq1);
+        const eq2 = eq1 - tr.cost;
+        r.cost = tr.cost; r.r = eq0 > 0 ? (eq2 / eq0 - 1) : 0; r.eq = eq2;
+        r.nL = Object.values(tr.newPos).filter(p => p.q > 0).length; r.nS = Object.values(tr.newPos).filter(p => p.q < 0).length;
+        r.turn = eq1 > 0 ? tr.trade / eq1 : 0;
+        pf.pos = tr.newPos; pf.equity = eq2;
+        if (eq2 > pf.peak) pf.peak = eq2;
+        pf.maxDD = Math.min(pf.maxDD, eq2 / pf.peak - 1);
+        rec[key] = r;
+    }
+    // ---- buradan sonrası await içermez: kayıt tek seferde işlenir ----
+    if (lsp !== st) throw new Error('kayıt değiştirildi, işlem iptal edildi');
+    lsp.pf = pfNew;
+    if (!first) {
+        const prev = lsp.snaps.length ? lsp.snaps[lsp.snaps.length - 1] : null;
+        if (prev) {
+            const q = lspQuintiles(prev.rows, prices);
+            if (q) rec.q = q;
+            const rets = [];
+            for (const r of prev.rows) { const pn = prices.get(r[0]); if (pn > 0 && r[1] > 0) rets.push(pn / r[1] - 1); }
+            if (rets.length) rec.ew = rets.reduce((a, b) => a + b, 0) / rets.length;
+            const b = prev.rows.find(r => r[0] === 'BTCUSDT');
+            if (b && prices.get('BTCUSDT') > 0) rec.btc = prices.get('BTCUSDT') / b[1] - 1;
+        }
+        lsp.weeks.push(rec);
+        if (lsp.weeks.length > LSP_MAX_WEEKS) lsp.weeks.splice(0, lsp.weeks.length - LSP_MAX_WEEKS);
+    } else {
+        lsp.startedAt = now;
+    }
+    const rnd = (x, d) => (x === null || x === undefined) ? null : Math.round(x * 10 ** d) / 10 ** d;
+    lsp.snaps.push({ t: now, rows: T.rows.map(r => [r.sym, r.price, ...(r.means ? r.means.map(v => rnd(v, 4)) : [null, null, null, null])]) });
+    if (lsp.snaps.length > LSP_MAX_SNAPS) lsp.snaps.splice(0, lsp.snaps.length - LSP_MAX_SNAPS);
+    lsp.lastT = now;
+    if (first || now - lsp.nextAt > LSP_DAY) lsp.nextAt = now + LSP_CYCLE_MS;     // ilk kurulum ya da 1 günden uzun gecikme (kapalı kalma): takvim şimdiden başlar
+    else { let n = lsp.nextAt + LSP_CYCLE_MS; while (n <= now) n += LSP_CYCLE_MS; lsp.nextAt = n; }   // kısa gecikme: haftalık takvimde kal
+    lsp.backupPending = true;
+    lspSaveLocal();
+    try { await lspAnnounce(first, rec, T); } catch (e) { console.error('LS duyuru hatası:', e && e.message); }
+    lspBackupToTelegram(first ? '💾 Kâğıt üstü test yedeği (başlangıç)' : `💾 Kâğıt üstü test yedeği (hafta ${rec.n})`).catch(() => {});
+    return rec;
+}
+
+function lspListsText(T) {
+    const sorted = (obj, sign) => Object.entries(obj).filter(([, w]) => w * sign > 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]) || (a[0] < b[0] ? -1 : 1));
+    const lsOf = {};
+    for (const r of T.rows) lsOf[r.sym] = r.comb;
+    const fmt = (arr) => arr.map(([s]) => `${lspName(s)}${lsOf[s] !== null && lsOf[s] !== undefined ? ' ' + lsOf[s].toFixed(2) : ''}`).join(', ');
+    return {
+        sL: fmt(sorted(T.simple, 1)), sS: fmt(sorted(T.simple, -1)),
+        nfL: Object.values(T.full).filter(w => w > 0).length, nfS: Object.values(T.full).filter(w => w < 0).length
+    };
+}
+
+async function lspAnnounce(first, rec, T) {
+    const L = lspListsText(T);
+    const when = `Sonraki yeniden dengeleme: <b>${lspDate(lsp.nextAt)}</b> (TR saati)`;
+    const lists = `📋 <b>SADE LİSTE (8+8)</b>: kasanın %50'si uzun, %50'si kısa (coin başına %6.25)\n🟢 <b>UZUN</b> (hesapların çoğu short): ${L.sL}\n🔴 <b>KISA</b> (hesapların çoğu long): ${L.sS}\n<i>Coinlerin yanındaki sayı: uzun hesap oranı (0.40 = hesapların %40'ı long).</i>\n\n📦 <b>TAM SEPET</b>: ${L.nfL} uzun + ${L.nfS} kısa coin (ağırlıklarla: <b>/ls liste</b>)`;
+    if (first) {
+        await sendTelegramMessage(`🧪 <b>KALABALIK TERSLEME: KÂĞIT ÜSTÜ TEST BAŞLADI</b>\n\nSanal kasa: ${lspUsd(LSP_EQUITY0)} (her portföy için ayrı). Emir verilmez, gerçek para kullanılmaz.\nHer 7 günde bir liste yenilenir; sonuç haftalık yazılır.\n${when}\n\n${lists}\n\n⚠️ <i>Araştırmada bu fikir 2023-2025'te işe yaramış, 2026'da zayıflamıştı. Haftalık dalgalanma (yaklaşık %3-4) beklenen ortalama kazançtan (yaklaşık %0.5/hafta) büyük olduğu için kısa sürede sonuç şanstan ayırt edilemez. Asıl bilgi birkaç ay sonra çıkar.</i>`);
+        return;
+    }
+    const f = rec.full, s = rec.simple;
+    const q = rec.q ? `\n📊 Kademe getirisi (düşük oran → yüksek oran): ${rec.q.m.map(x => lspPct(x, 1)).join(' | ')}\n<i>Beklenen: soldaki kademeler sağdakilerden iyi.</i>` : '';
+    const bench = `BTC ${rec.btc !== undefined ? lspPct(rec.btc, 1) : '-'} | Evren ort. ${rec.ew !== undefined ? lspPct(rec.ew, 1) : '-'}`;
+    const wk = lsp.weeks;
+    const posRate = (k) => Math.round(wk.filter(w => w[k].r > 0).length / wk.length * 100);
+    const tot = (k) => lspPct(lsp.pf[k].equity / LSP_EQUITY0 - 1, 1);
+    const warn = [];
+    if (rec.miss.length) warn.push(`⚠️ Fiyatı alınamayan coin: ${rec.miss.map(lspName).join(', ')} (kâr/zarar 0 sayıldı)`);
+    if (rec.fundMiss) warn.push(`⚠️ ${rec.fundMiss} coinin fonlama kaydı alınamadı (0 sayıldı)`);
+    if (rec.days > 8.5 || rec.days < 6.5) warn.push(`ℹ️ Bu dönem ${rec.days.toFixed(1)} gün sürdü.`);
+    const short = wk.length < 26 ? `\n\n<i>Şu an ${wk.length} haftalık veri var: sonuçlar rastgele dalgalanmadan ayırt edilemez, aceleyle karar vermeyin.</i>` : '';
+    await sendTelegramMessage(`🧪 <b>KALABALIK TERSLEME: HAFTA ${rec.n}</b> (${lspDate(rec.t0)} → ${lspDate(rec.t1)})\n\n📊 <b>Geçen hafta (net, maliyet + fonlama dahil)</b>\n• TAM SEPET: <b>${lspPct(f.r)}</b> | SADE LİSTE: <b>${lspPct(s.r)}</b>\n• ${bench}${q}\n\n💼 <b>Kasa:</b> TAM ${lspUsd(f.eq)} (${tot('full')}) | SADE ${lspUsd(s.eq)} (${tot('simple')})\n📈 ${wk.length} hafta: pozitif hafta oranı TAM %${posRate('full')} | SADE %${posRate('simple')} | en büyük düşüş TAM ${lspPct(lsp.pf.full.maxDD, 1)} | SADE ${lspPct(lsp.pf.simple.maxDD, 1)}\n${warn.length ? '\n' + warn.join('\n') + '\n' : ''}\n${lists}\n${when}${short}`);
+}
+
+// ---------- Zamanlayıcı ----------
+async function lspTick() {
+    if (!lsp) return;
+    const now = Date.now();
+    if (lsp.backupPending && !lspBusy && now >= lspBackupRetryAt) {      // başarısız yedek: 10 dakikada bir yeniden dene
+        lspBackupRetryAt = now + 10 * 60000;
+        lspBackupToTelegram('💾 Kâğıt üstü test yedeği (yeniden deneme)').catch(() => {});
+    }
+    if (!lsp.active || lspBusy) return;
+    if (now < lsp.nextAt || now < lspRetryAt) return;
+    lspBusy = true;
+    try {
+        await lspRebalance();
+        lspFailCount = 0; lspRetryAt = 0;
+    } catch (e) {
+        lspFailCount++;
+        lspRetryAt = Date.now() + Math.min(60, 5 * lspFailCount) * 60000;
+        console.error('LS kâğıt test hatası:', e && e.message);
+        if (lspFailCount === 1 || lspFailCount % 6 === 0) {
+            await sendTelegramMessage(`⚠️ <b>Kâğıt üstü test:</b> liste hazırlanamadı (${btEsc(e && e.message ? e.message : 'bilinmeyen hata')}).\n${Math.min(60, 5 * lspFailCount)} dk sonra tekrar denenecek. Kayıtlı sonuçlar etkilenmez.`).catch(() => {});
+        }
+    } finally {
+        lspBusy = false;
+    }
+}
+
+// ---------- Komutlar ----------
+async function lspMarks() {
+    const prices = await lspFetchPrices();
+    const out = {};
+    for (const key of ['full', 'simple']) {
+        const pf = lsp.pf[key];
+        let eq = pf.equity, miss = 0;
+        for (const [s, p] of Object.entries(pf.pos)) { const pn = prices && prices.get(s); if (pn > 0) eq += p.q * (pn - p.entry); else miss++; }
+        out[key] = { eq, miss };
+    }
+    out.ok = !!(prices && prices.size >= 30);
+    out.prices = prices;
+    return out;
+}
+
+async function lspStatusText() {
+    if (!lsp) return `🧪 Kâğıt üstü test kaydı yok. Başlatmak için: <b>/ls baslat</b>`;
+    const m = await lspMarks();
+    const wk = lsp.weeks;
+    const lineOf = (key, name) => {
+        const pf = lsp.pf[key];
+        const live = m.ok ? `${lspUsd(m[key].eq)} (${lspPct(m[key].eq / LSP_EQUITY0 - 1, 2)})` : 'anlık fiyat alınamadı';
+        return `• <b>${name}:</b> kapanmış haftalar ${lspUsd(pf.equity)} (${lspPct(pf.equity / LSP_EQUITY0 - 1, 2)}) | anlık işaretleme ${live}`;
+    };
+    const state = !lsp.active ? '⏸ DURDURULDU' : (lsp.lastT === 0 ? '⏳ ilk liste hazırlanıyor' : '✅ ÇALIŞIYOR');
+    const nxt = lsp.active ? `\n⏱ Sonraki yeniden dengeleme: <b>${lspDate(lsp.nextAt)}</b> (${lspDur(lsp.nextAt - Date.now())} sonra)` : '';
+    return `🧪 <b>KALABALIK TERSLEME: KÂĞIT ÜSTÜ TEST</b>\nDurum: ${state}${lsp.startedAt ? ` | başlangıç ${lspDate(lsp.startedAt)}` : ''}\nTamamlanan hafta: <b>${wk.length}</b>${nxt}\n\n💼 Sanal kasa (başlangıç ${lspUsd(LSP_EQUITY0)})\n${lineOf('full', 'TAM SEPET')}\n${lineOf('simple', 'SADE LİSTE')}\n\n<i>Anlık işaretleme fonlamayı içermez; haftalık kapanışta fonlama ve maliyet işlenir. Komutlar: /ls liste, /ls rapor, /ls dosya, /ls durdur</i>`;
+}
+
+async function lspListText() {
+    if (!lsp || lsp.lastT === 0) return `🧪 Henüz liste yok (ilk liste hazırlanıyor ya da test başlatılmadı).`;
+    const m = await lspMarks();
+    const lineFor = (sym, p) => {
+        const pn = m.prices && m.prices.get(sym);
+        const chg = pn > 0 ? (p.q > 0 ? pn / p.entry - 1 : 1 - pn / p.entry) : null;      // pozisyon yönünde değişim
+        return `${lspName(sym)} ${(Math.abs(p.w) * 100).toFixed(1)}%${chg === null ? '' : ' (' + lspPct(chg, 1) + ')'}`;
+    };
+    let txt = `📋 <b>GÜNCEL LİSTE</b> (açılış ${lspDate(lsp.lastT)})\n<i>Yüzde: kasa içindeki ağırlık; parantez: açılıştan beri pozisyon yönündeki değişim.</i>\n`;
+    for (const [key, name] of [['simple', 'SADE LİSTE (8+8)'], ['full', 'TAM SEPET']]) {
+        const { L, S } = lspSideLists(lsp.pf[key]);
+        txt += `\n<b>${name}</b>\n🟢 UZUN: ${L.map(([s, p]) => lineFor(s, p)).join(', ') || '-'}\n🔴 KISA: ${S.map(([s, p]) => lineFor(s, p)).join(', ') || '-'}\n`;
+    }
+    return txt;
+}
+
+function lspReportText() {
+    if (!lsp || lsp.weeks.length === 0) return `🧪 Henüz kapanmış hafta yok. İlk haftalık sonuç ${lsp && lsp.active ? lspDate(lsp.nextAt) + ' (TR saati)' : 'test başladıktan 7 gün sonra'} yazılır.`;
+    const wk = lsp.weeks;
+    const last = wk.slice(-12);
+    const pad = (s, n) => String(s).padStart(n, ' ');
+    let rows = `Hf  Tarih  ${pad('TAM', 6)}  ${pad('SADE', 6)}  ${pad('BTC', 6)}  ${pad('Evren', 6)}\n`;
+    for (const w of last) {
+        const d = lspShort(w.t1);
+        rows += `${pad(w.n, 2)}  ${d}  ${pad(lspPct(w.full.r, 1), 6)}  ${pad(lspPct(w.simple.r, 1), 6)}  ${pad(w.btc !== undefined ? lspPct(w.btc, 1) : '-', 6)}  ${pad(w.ew !== undefined ? lspPct(w.ew, 1) : '-', 6)}\n`;
+    }
+    const st = (key) => {
+        const x = wk.map(w => w[key].r), n = x.length, mean = x.reduce((a, b) => a + b, 0) / n;
+        const sd = n > 1 ? Math.sqrt(x.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+        return { mean, sd, pos: x.filter(v => v > 0).length, min: Math.min(...x), n };
+    };
+    const sf = st('full'), ss = st('simple');
+    let txt = `🧪 <b>KALABALIK TERSLEME: RAPOR</b> (${wk.length} hafta)\n<pre>${rows}</pre>\n`;
+    txt += `<b>TAM SEPET:</b> haftalık ort ${lspPct(sf.mean)} | std ${(sf.sd * 100).toFixed(2)}% | pozitif ${sf.pos}/${sf.n} | en kötü hafta ${lspPct(sf.min, 1)} | kasa ${lspUsd(lsp.pf.full.equity)} | en büyük düşüş ${lspPct(lsp.pf.full.maxDD, 1)}\n`;
+    txt += `<b>SADE LİSTE:</b> haftalık ort ${lspPct(ss.mean)} | std ${(ss.sd * 100).toFixed(2)}% | pozitif ${ss.pos}/${ss.n} | en kötü hafta ${lspPct(ss.min, 1)} | kasa ${lspUsd(lsp.pf.simple.equity)} | en büyük düşüş ${lspPct(lsp.pf.simple.maxDD, 1)}\n`;
+    const qs = wk.filter(w => w.q);
+    if (qs.length) {
+        const avg = (k) => [0, 1, 2, 3, 4].map(i => qs.reduce((a, w) => a + w.q[k][i], 0) / qs.length);
+        txt += `\n📊 <b>Kademe ortalaması</b> (${qs.length} hafta; düşük oran → yüksek oran)\nOrtalama: ${avg('m').map(x => lspPct(x, 2)).join(' | ')}\nMedyan:   ${avg('d').map(x => lspPct(x, 2)).join(' | ')}\n<i>Fikir doğruysa soldaki kademeler sağdakilerden daha iyi olmalı.</i>\n`;
+    }
+    txt += `\n📚 <b>Geçmiş referans</b> (2023-05 → 2026-12, aynı kurallarla simülasyon; yalnız bugünkü coinlerle, yani olduğundan iyimser olabilir)\n• TAM SEPET: haftalık ort +0.48%, std %3.2, en kötü hafta -%10, haftaların %57'si pozitif, yıllık ≈ %25, en büyük düşüş -%21.\n• SADE LİSTE: haftalık ort +0.74%, std %4.4, en kötü hafta -%11, yıllık ≈ %40, en büyük düşüş -%28 (liste boyutuna duyarlı: 10+10 olsaydı geçmiş sonuç belirgin zayıftı).\n• Kademe ortalaması (düşük → yüksek oran): +0.89% | +0.33% | +0.14% | -0.17% | +0.11%; medyan hepsinde ≈ -%1.3. Yani ortalamadaki fark tipik bir coinden değil, az sayıda büyük yükselişten geliyordu.\n`;
+    txt += wk.length < 26 ? `\n⚠️ <i>${wk.length} hafta çok kısa: haftalık std (%3-4), ortalama kazançtan (%0.5) kat kat büyük. Anlamlı bir yargı için en az 6 ay (26 hafta), güvenli yargı için 1-2 yıl gerekir.</i>` : `\n<i>26+ hafta oldu; yine de tek bir yıl kısa bir örnektir.</i>`;
+    return txt;
+}
+
+async function lspHandleCommand(rawTxt, msgId) {
+    try {
+        const parts = normalizeCommandText(rawTxt).split(/\s+/).filter(Boolean);
+        const sub = parts[1] || 'durum';
+        if (sub === 'durum') return sendTelegramMessage(await lspStatusText(), msgId);
+        if (sub === 'liste') return sendTelegramMessage(await lspListText(), msgId);
+        if (sub === 'rapor') return sendTelegramMessage(lspReportText(), msgId);
+        if (sub === 'dosya') {
+            if (!lsp) return sendTelegramMessage(`🧪 Kayıt yok. Başlatmak için: <b>/ls baslat</b>`, msgId);
+            const res = await sendTelegramDocument('ls_kagit_test.json', JSON.stringify(lsp), `🧪 Kâğıt üstü test kaydı (${lsp.weeks.length} hafta)`, msgId);
+            if (!res) return sendTelegramMessage(`⚠️ Dosya gönderilemedi, birazdan tekrar deneyin.`, msgId);
+            return;
+        }
+        if (sub === 'baslat') {
+            if (lspBusy) return sendTelegramMessage(`⏳ Liste şu anda hazırlanıyor, birkaç dakika sonra <b>/ls</b> yazın.`, msgId);
+            if (lsp && lsp.active) return sendTelegramMessage(`✅ Kâğıt üstü test zaten çalışıyor. Durum için: <b>/ls</b>`, msgId);
+            if (!lsp) lsp = lspNewState();
+            lsp.active = true; lsp.nextAt = Date.now() + 5000; lspRetryAt = 0; lspFailCount = 0; lspRestoreFailed = false;
+            lspSaveLocal();
+            lspBackupToTelegram('💾 Kâğıt üstü test yedeği (başlatıldı)').catch(() => {});
+            return sendTelegramMessage(`▶️ <b>Kâğıt üstü test ${lsp.lastT === 0 ? 'başlatılıyor' : 'yeniden başlatılıyor'}.</b> Liste birkaç dakika içinde gelecek.${lsp.lastT === 0 ? '' : '\n<i>Duraklatma süresi boyunca eldeki pozisyonlar güncel fiyatla tek dönem olarak kapatılıp yeniden kurulur.</i>'}`, msgId);
+        }
+        if (sub === 'durdur') {
+            if (!lsp || !lsp.active) return sendTelegramMessage(`ℹ️ Kâğıt üstü test zaten çalışmıyor.`, msgId);
+            lsp.active = false; lspSaveLocal();
+            lspBackupToTelegram('💾 Kâğıt üstü test yedeği (durduruldu)').catch(() => {});
+            return sendTelegramMessage(`⏸ <b>Kâğıt üstü test durduruldu.</b> Kayıtlar silinmedi. Devam etmek için: <b>/ls baslat</b>`, msgId);
+        }
+        if (sub === 'sifirla') {
+            if (lspBusy) return sendTelegramMessage(`⏳ Liste şu anda hazırlanıyor, birkaç dakika sonra tekrar deneyin.`, msgId);
+            if (parts[2] !== 'evet') return sendTelegramMessage(`⚠️ Bu komut kâğıt üstü testin <b>tüm kaydını siler</b> (haftalık sonuçlar, kasa). Emin iseniz: <b>/ls sifirla evet</b>`, msgId);
+            lsp = lspNewState(); lsp.active = false;
+            lspSaveLocal();
+            lspBackupToTelegram('💾 Kâğıt üstü test yedeği (sıfırlandı)').catch(() => {});
+            return sendTelegramMessage(`🗑 Kâğıt üstü test kaydı silindi. Yeni test için: <b>/ls baslat</b>`, msgId);
+        }
+        return sendTelegramMessage(`🧪 <b>KALABALIK TERSLEME (kâğıt üstü) KOMUTLARI</b>\n• <b>/ls</b> : durum ve sanal kasa\n• <b>/ls liste</b> : güncel uzun/kısa listeler\n• <b>/ls rapor</b> : haftalık sonuçlar ve istatistik\n• <b>/ls dosya</b> : tüm kaydı dosya olarak gönderir\n• <b>/ls durdur</b> / <b>/ls baslat</b>\n• <b>/ls sifirla evet</b> : kaydı siler`, msgId);
+    } catch (e) {
+        console.error('LS komut hatası:', e && e.message);
+        return sendTelegramMessage(`⚠️ Komut işlenirken hata oluştu, tekrar deneyin.`, msgId).catch(() => {});
+    }
+}
+
+function lspDebugState() { return lsp; }
+
+// ==========================================
 // 9. ANA ÇALIŞTIRICI, KAPANIŞTA YEDEKLEME
 // ==========================================
 let shuttingDown = false;
@@ -3752,8 +4345,9 @@ async function gracefulShutdown(sig) {
     console.log(`${sig} alındı, son yedek alınıyor...`);
     try {
         saveLocalFileOnly();
+        lspSaveLocal();
         flushSignalLog();
-        await Promise.race([backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği').then(() => syncStateToTelegramCloud()), sleep(9000)]);
+        await Promise.race([Promise.all([lspFlushBackup(), backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği').then(() => syncStateToTelegramCloud())]), sleep(9000)]);
     } catch (e) {}
     process.exit(0);
 }
@@ -3767,11 +4361,13 @@ async function runLoop() {
     const restored = await restoreFromTelegramCloudOnStartup();
     const logRestored = await restoreSignalLogFromFileId(logBackupFileId);
     if (logRestored > 0) console.log(`📝 Sinyal kaydı yedekten geri yüklendi: ${logRestored} kayıt`);
+    try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
+    setInterval(() => { lspTick().catch(() => {}); }, 60 * 1000);
     const domInit = await checkDominanceCondition();
 
     if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> MEME grubu artık gerçek açılmıyor (sanal takipte). Her işlem için 5 dk'lık fiyat yolu kaydediliyor. Erken başabaş korumasında 'koruma olmasaydı' senaryosu sanal olarak izleniyor. Diğer ayarlar aynı.`);
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> MEME grubu artık gerçek açılmıyor (sanal takipte). Her işlem için 5 dk'lık fiyat yolu kaydediliyor. Erken başabaş korumasında 'koruma olmasaydı' senaryosu sanal olarak izleniyor. Diğer ayarlar aynı.\n🧪 <b>Yenilik:</b> Kalabalık Tersleme kâğıt üstü testi eklendi (<b>/ls</b>): gerçek işlem açmaz, sanal kasayla izler. Canlı sinyal motoru, kasa ve açık işlemler değişmedi.`);
     } else {
         await syncStateToTelegramCloud();
         await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
