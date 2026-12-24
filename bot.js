@@ -1973,6 +1973,7 @@ async function handleSingleTelegramCommand(message) {
         return restoreSignalLogFromDocument({ document: message.reply_to_message.document, message_id: msgId });
     }
     if (normTxt.startsWith('/backtest') || normTxt.startsWith('backtest')) return btHandleCommand(rawTxt, msgId);
+    if (normTxt.startsWith('/veri') || normTxt === 'veri' || normTxt.startsWith('veri ')) return dxHandleCommand(rawTxt, msgId);
     if (normTxt === 'dip' || normTxt === '/dip') return scanExtremes('DIP', msgId);
     if (normTxt === 'tepe' || normTxt === '/tepe') return scanExtremes('TEPE', msgId);
 
@@ -2035,7 +2036,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -3319,11 +3320,426 @@ async function btHandleCommand(rawTxt, msgId) {
         BTS.lastEdit = 0;
         return btProgress(true);
     }
+    if (DXS.running) return sendTelegramMessage(`⏳ Veri aktarımı çalışıyor; bitince <b>/backtest</b> yazın (iki iş aynı anda çalışmaz). Durum: <b>/veri durum</b>`, msgId);
     if (BTS.running) return sendTelegramMessage(`⏳ Backtest zaten çalışıyor (${BTS.done}/${BTS.total}). Durum: <b>/backtest durum</b> | Durdurmak: <b>/backtest iptal</b>`, msgId);
     let months = parseInt(arg, 10);
     if (!(months >= 1)) months = 6;
     months = Math.min(12, months);
     btRun(months, msgId).catch(e => console.error('btRun', e && e.message));   // beklemeden arka planda çalışır
+}
+
+// ==========================================
+// 11. VERİ DIŞA AKTARIMI (/veri)
+// ==========================================
+// Amaç: bu sunucu borsalara erişebildiği için geçmiş fiyat (OHLCV), fonlama, açık pozisyon ve uzun/kısa oranı verisini
+// indirir ve sohbete sıkıştırılmış bir dosya (.zip) olarak gönderir. Dosya başka bir ortamda (botu yeniden yüklemeden)
+// strateji fikirlerini hızlıca sınamak için kullanılır. Canlı akışa dokunmaz (kasa, kayıt, açık işlemler değişmez).
+// Aynı anda tek /veri veya /backtest çalışır. Zip içindeki tek dosya ("SPV1"):
+//   4 bayt 'SPV1' | 4 bayt başlık uzunluğu (uint32 LE) | JSON başlık (UTF-8, boşlukla doldurulmuş) |
+//   ohlcv[nSym][5][nBars] | oi[nSym][nEx] | ls[nSym][nEx]  (hepsi float32 LE; o,h,l,c,v; NaN = veri yok; buyRatio 0-1)
+// Sıkıştırma verimi için her float32 bölümü "bayt düzlemlerine" ayrılmıştır: önce tüm sayıların 0. baytı, sonra 1. baytı, 2. ve 3. (başlıkta shuffle: 4).
+const DX_MAX_RUN_MS = 100 * 60 * 1000;          // güvenlik: en fazla 100 dk
+const DX_MAX_FILE = 24 * 1024 * 1024;           // tek dosya üst sınırı (sohbete yükleme sınırının altında kalmak için); aşarsa coinler bölünür
+const DX_PACKETS = {
+    A: { id: 'A', title: 'İnce paket', stepMin: 15, months: 6, exMin: 60 },     // 15 dk mum x 6 ay; ek seriler saatlik
+    B: { id: 'B', title: 'Uzun paket', stepMin: 60, months: 24, exMin: 240 },   // 1 saat mum x 24 ay; ek seriler 4 saatlik
+    C: { id: 'C', title: 'Günlük paket', stepMin: 1440, months: 72, exMin: 1440 } // 1 gün mum x 6 yıl; ek seriler günlük (uzun dönem, farklı piyasa rejimleri için)
+};
+const DX_BYBIT_IV = { 1440: 'D' };
+const DX_BINANCE_IV = { 5: '5m', 15: '15m', 30: '30m', 60: '1h', 120: '2h', 240: '4h', 1440: '1d' };
+const DX_EX_IV = { 5: '5min', 15: '15min', 30: '30min', 60: '1h', 240: '4h', 1440: '1d' };
+const DXS = { running: false, cancel: false, timedOut: false, startedAt: 0, msgId: null, lastEdit: 0, phase: '', done: 0, total: 0, srcOk: {}, srcFail: {}, srcOrder: [] };
+
+async function dxGetRetry(url) {
+    for (let a = 0; a < 4; a++) {
+        if (DXS.cancel) return null;
+        const r = await btGet(url, 15000);
+        if (r.status === 200 && r.json) {
+            if (r.json.retCode === 10006 || r.json.retCode === 10016 || r.json.retCode === 10018) { await sleep(2000 * (a + 1)); continue; }   // Bybit: istek sınırı / geçici hata
+            return r;
+        }
+        if (r.status === 403 || r.status === 451) { if (a >= 1) return r; await sleep(1000); continue; }
+        if (r.status === 429 || r.status === 418) { await sleep(1500 * (a + 1) * (a + 1)); continue; }
+        if (r.status >= 400 && r.status < 500) return r;
+        await sleep(500 * (a + 1));
+    }
+    return null;
+}
+
+// Sondan başa 1000 mumluk sabit pencerelerle çeker; doğrudan float32 sütunlarına yazar. Eklenen mum sayısı, kaynak hatalıysa -1.
+async function dxFetchKlines(symbol, src, stepMin, gridStart, nBars, endBarMs, cols) {
+    const stepMs = stepMin * 60000, W = 1000;
+    const spotSym = symbol.startsWith('1000') ? symbol.replace(/^1000/, '') : symbol;
+    const mult = (symbol.startsWith('1000') && !spotSym.startsWith('1000')) ? 1000 : 1;
+    let wEnd = endBarMs, gotAny = false, emptyStreak = 0, total = 0;
+    for (let page = 0; page < 400; page++) {
+        if (DXS.cancel) return -1;
+        const wStart = Math.max(gridStart, wEnd - (W - 1) * stepMs);
+        let list = null, m = 1, vm = 1;
+        if (src === 'bybit') {
+            const r = await dxGetRetry(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${symbol}&interval=${DX_BYBIT_IV[stepMin] || stepMin}&start=${wStart}&end=${wEnd}&limit=${W}`);
+            if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) return -1;
+            list = r.json.result.list;
+        } else if (src === 'binance') {
+            const r = await dxGetRetry(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${DX_BINANCE_IV[stepMin]}&startTime=${wStart}&endTime=${wEnd}&limit=${W}`);
+            if (!r || !Array.isArray(r.json)) return -1;
+            list = r.json;
+        } else {
+            const r = await dxGetRetry(`https://data-api.binance.vision/api/v3/klines?symbol=${spotSym}&interval=${DX_BINANCE_IV[stepMin]}&startTime=${wStart}&endTime=${wEnd}&limit=${W}`);
+            if (!r || !Array.isArray(r.json)) return -1;
+            list = r.json; m = mult; vm = 1 / mult;
+        }
+        let added = 0;
+        for (const k of list) {
+            const t = Number(k[0]);
+            if (!(t >= wStart && t <= wEnd)) continue;
+            const idx = (t - gridStart) / stepMs;
+            if (idx < 0 || idx >= nBars || idx !== Math.floor(idx)) continue;
+            const o = +k[1] * m, h = +k[2] * m, l = +k[3] * m, c = +k[4] * m, v = +k[5] * vm;
+            if (!(h >= l) || !(o > 0) || !(c > 0) || !(v >= 0)) continue;
+            if (!Number.isNaN(cols.c[idx])) continue;       // 1 mumluk bindirmeden gelen çift kayıt
+            cols.o[idx] = o; cols.h[idx] = h; cols.l[idx] = l; cols.c[idx] = c; cols.v[idx] = v; added++;
+        }
+        total += added;
+        if (list.length === 0) {
+            emptyStreak++;
+            if ((gotAny && emptyStreak >= 2) || emptyStreak >= 3) break;   // listelenmeden önceki döneme ulaşıldı (ya da coin yok)
+        } else { gotAny = true; emptyStreak = 0; }
+        if (wStart <= gridStart) break;
+        wEnd = wStart;
+        await sleep(src === 'bybit' ? 50 : 120);
+    }
+    return total;
+}
+
+// Fonlama oranı geçmişi (Bybit): yalnız endTime verilir, 200'lük sayfalarla geriye gidilir. [[ms, oran], ...] artan sırada.
+async function dxFetchFunding(symbol, startMs, endMs) {
+    const out = [];
+    let end = endMs;
+    for (let page = 0; page < 80; page++) {
+        if (DXS.cancel) break;
+        const r = await dxGetRetry(`https://api.bybit.com/v5/market/funding/history?category=linear&symbol=${symbol}&endTime=${end}&limit=200`);
+        if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) break;
+        const list = r.json.result.list;
+        if (list.length === 0) break;
+        let oldest = Infinity;
+        for (const it of list) {
+            const t = Number(it.fundingRateTimestamp), f = Number(it.fundingRate);
+            if (!(t > 0) || Number.isNaN(f)) continue;
+            if (t < oldest) oldest = t;
+            if (t >= startMs && t <= endMs) out.push([t, f]);
+        }
+        if (!(oldest < Infinity) || oldest <= startMs || list.length < 200) break;
+        end = oldest - 1;
+        await sleep(50);
+    }
+    out.sort((a, b) => a[0] - b[0]);
+    const res = [];
+    let last = -1;
+    for (const x of out) if (x[0] !== last) { res.push(x); last = x[0]; }
+    return res;
+}
+
+// Açık pozisyon (kind='oi') veya hesap uzun oranı (kind='ls', buyRatio) serisi: arr[offset + j], j = ek ızgara indeksi.
+// Eklenen nokta sayısı; ilk sayfada hata/yanıtsızlık varsa -1.
+async function dxFetchSeries(kind, symbol, exMin, exGridStart, nEx, arr, offset) {
+    const stepMs = exMin * 60000, iv = DX_EX_IV[exMin];
+    const per = kind === 'oi' ? 200 : 500;
+    let wEnd = exGridStart + (nEx - 1) * stepMs, gotAny = false, emptyStreak = 0, total = 0;
+    for (let page = 0; page < 200; page++) {
+        if (DXS.cancel) return total;
+        const wStart = Math.max(exGridStart, wEnd - (per - 1) * stepMs);
+        const url = kind === 'oi'
+            ? `https://api.bybit.com/v5/market/open-interest?category=linear&symbol=${symbol}&intervalTime=${iv}&startTime=${wStart}&endTime=${wEnd}&limit=${per}`
+            : `https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=${symbol}&period=${iv}&startTime=${wStart}&endTime=${wEnd}&limit=${per}`;
+        const r = await dxGetRetry(url);
+        if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) return page === 0 ? -1 : total;
+        const list = r.json.result.list;
+        for (const it of list) {
+            const t = Number(it.timestamp);
+            const val = kind === 'oi' ? Number(it.openInterest) : Number(it.buyRatio);
+            if (!(t > 0) || Number.isNaN(val)) continue;
+            const j = Math.floor((t - exGridStart) / stepMs);
+            if (j < 0 || j >= nEx) continue;
+            if (Number.isNaN(arr[offset + j])) total++;
+            arr[offset + j] = val;
+        }
+        if (list.length === 0) {
+            emptyStreak++;
+            if ((gotAny && emptyStreak >= 2) || emptyStreak >= 3) break;
+        } else { gotAny = true; emptyStreak = 0; }
+        if (wStart <= exGridStart) break;
+        wEnd = wStart;
+        await sleep(50);
+    }
+    return total;
+}
+
+function dxMakeCtx(packet, nowMs) {
+    const stepMs = packet.stepMin * 60000, exMs = packet.exMin * 60000;
+    const endMs = Math.floor(nowMs / stepMs) * stepMs;                      // oluşmakta olan mum hariç
+    const gridStart = Math.floor((endMs - packet.months * 30 * 86400000) / stepMs) * stepMs;
+    const nBars = Math.floor((endMs - gridStart) / stepMs);
+    const exGridStart = Math.floor(gridStart / exMs) * exMs;
+    const nEx = Math.ceil((endMs - exGridStart) / exMs);
+    const syms = TARGET_COINS.slice();
+    const nSym = syms.length;
+    const ohlcv = new Float32Array(nSym * 5 * nBars); ohlcv.fill(NaN);
+    const oi = new Float32Array(nSym * nEx); oi.fill(NaN);
+    const ls = new Float32Array(nSym * nEx); ls.fill(NaN);
+    return { packet, minBars: Math.max(10, Math.min(100, Math.floor(nBars * 0.01))), stepMs, endMs, gridStart, nBars, exMs, exGridStart, nEx, syms, nSym, ohlcv, oi, ls, funding: {}, src: new Array(nSym).fill(null), has: { oi: new Uint8Array(nSym), ls: new Uint8Array(nSym), fr: new Uint8Array(nSym) } };
+}
+function dxCols(ctx, i) {
+    const n = ctx.nBars, a = ctx.ohlcv, b = i * 5 * n;
+    return { o: a.subarray(b, b + n), h: a.subarray(b + n, b + 2 * n), l: a.subarray(b + 2 * n, b + 3 * n), c: a.subarray(b + 3 * n, b + 4 * n), v: a.subarray(b + 4 * n, b + 5 * n) };
+}
+
+// Bir coinin tüm verileri: mumlar (Bybit -> Binance Futures -> Binance Vision), sonra fonlama / açık pozisyon / uzun-kısa (Bybit)
+async function dxFetchCoin(ctx, i) {
+    const sym = ctx.syms[i], cols = dxCols(ctx, i);
+    const order = DXS.srcOrder.filter(s => !((DXS.srcFail[s] || 0) >= 4 && !(DXS.srcOk[s] || 0)));
+    for (const s of order) {
+        if (DXS.cancel) return;
+        const cnt = await dxFetchKlines(sym, s, ctx.packet.stepMin, ctx.gridStart, ctx.nBars, ctx.endMs - ctx.stepMs, cols);
+        if (cnt >= ctx.minBars) { ctx.src[i] = s; DXS.srcOk[s] = (DXS.srcOk[s] || 0) + 1; break; }
+        DXS.srcFail[s] = (DXS.srcFail[s] || 0) + 1;
+        cols.o.fill(NaN); cols.h.fill(NaN); cols.l.fill(NaN); cols.c.fill(NaN); cols.v.fill(NaN);   // yarım kalan veriyi at, sonraki kaynağı dene
+    }
+    if (DXS.cancel) return;
+    if (DXS.srcFail.bybit >= 4 && !(DXS.srcOk.bybit || 0)) return;      // Bybit erişilemiyorsa ek seriler alınamaz
+    const fr = await dxFetchFunding(sym, ctx.gridStart - 8 * 3600000, ctx.endMs);
+    if (fr.length) { ctx.funding[sym] = fr; ctx.has.fr[i] = 1; }
+    if (DXS.cancel) return;
+    const nOi = await dxFetchSeries('oi', sym, ctx.packet.exMin, ctx.exGridStart, ctx.nEx, ctx.oi, i * ctx.nEx);
+    if (nOi > 0) ctx.has.oi[i] = 1;
+    if (DXS.cancel) return;
+    const nLs = await dxFetchSeries('ls', sym, ctx.packet.exMin, ctx.exGridStart, ctx.nEx, ctx.ls, i * ctx.nEx);
+    if (nLs > 0) ctx.has.ls[i] = 1;
+}
+
+function dxCoverage(ctx) {
+    const n = ctx.nBars, first = [], last = [], valid = [];
+    for (let i = 0; i < ctx.nSym; i++) {
+        const c = dxCols(ctx, i).c;
+        let f = -1, l = -1, v = 0;
+        for (let k = 0; k < n; k++) if (!Number.isNaN(c[k])) { if (f < 0) f = k; l = k; v++; }
+        first.push(f); last.push(l); valid.push(v);
+    }
+    return { first, last, valid };
+}
+
+function dxHeader(ctx, idxList, cov, suffix) {
+    const syms = idxList.map(i => ctx.syms[i]);
+    const funding = {};
+    for (const i of idxList) if (ctx.funding[ctx.syms[i]]) funding[ctx.syms[i]] = ctx.funding[ctx.syms[i]];
+    return {
+        v: 1, kind: 'scalppro-veri', paket: ctx.packet.id, parca: suffix || '', created: new Date().toISOString(),
+        stepMs: ctx.stepMs, gridStartMs: ctx.gridStart, endMs: ctx.endMs, nBars: ctx.nBars,
+        exStepMs: ctx.exMs, exGridStartMs: ctx.exGridStart, nEx: ctx.nEx,
+        nSym: syms.length, syms, fields: ['o', 'h', 'l', 'c', 'v'], shuffle: 4,
+        src: idxList.map(i => ctx.src[i]), firstBar: idxList.map(i => cov.first[i]), lastBar: idxList.map(i => cov.last[i]), nValid: idxList.map(i => cov.valid[i]),
+        hasOI: idxList.map(i => ctx.has.oi[i]), hasLS: idxList.map(i => ctx.has.ls[i]), hasFunding: idxList.map(i => ctx.has.fr[i]),
+        funding,
+        layout: 'Başlıktan sonra (her bölüm bayt düzlemlerine ayrılmış: shuffle=4): ohlcv[nSym][5][nBars] float32 LE (o,h,l,c,v; NaN=yok); oi[nSym][nEx] float32 (açık pozisyon, coin adedi); ls[nSym][nEx] float32 (buyRatio 0-1). ' +
+            'Mum açılış zamanı = gridStartMs + i*stepMs (UTC ms); ek seriler = exGridStartMs + j*exStepMs. funding: [[ms, oran], ...]. src = fiyat kaynağı; fonlama/açık pozisyon/uzun-kısa her zaman Bybit. 1000 önekli coinlerde Vision verisi sözleşme birimine ölçeklenmiştir.'
+    };
+}
+
+// ---- Sıkıştırma yardımcıları: bayt düzlemlerine ayırma, CRC-32, tek dosyalı zip ----
+function dxShuffleInto(f32, out, off) {
+    const n = f32.length, src = new Uint8Array(f32.buffer, f32.byteOffset, n * 4);
+    for (let i = 0, j = 0; i < n; i++, j += 4) { out[off + i] = src[j]; out[off + n + i] = src[j + 1]; out[off + 2 * n + i] = src[j + 2]; out[off + 3 * n + i] = src[j + 3]; }
+}
+let DX_CRC_TABLE = null;
+async function dxCrc32(buf) {
+    if (!DX_CRC_TABLE) {
+        DX_CRC_TABLE = new Int32Array(256);
+        for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); DX_CRC_TABLE[n] = c; }
+    }
+    const T = DX_CRC_TABLE, CH = 4 * 1024 * 1024;
+    let crc = -1;
+    for (let s = 0; s < buf.length; s += CH) {
+        const e = Math.min(buf.length, s + CH);
+        for (let i = s; i < e; i++) crc = (crc >>> 8) ^ T[(crc ^ buf[i]) & 255];
+        await btYield();
+    }
+    return (crc ^ -1) >>> 0;
+}
+function dxZipOne(entryName, rawLen, crc, deflated, when) {
+    const name = Buffer.from(entryName, 'utf8');
+    const dosTime = ((when.getUTCHours() << 11) | (when.getUTCMinutes() << 5) | (when.getUTCSeconds() >> 1)) & 0xFFFF;
+    const dosDate = (((when.getUTCFullYear() - 1980) << 9) | ((when.getUTCMonth() + 1) << 5) | when.getUTCDate()) & 0xFFFF;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(8, 8);
+    lh.writeUInt16LE(dosTime, 10); lh.writeUInt16LE(dosDate, 12); lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(deflated.length, 18); lh.writeUInt32LE(rawLen, 22); lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0x0800, 8); cd.writeUInt16LE(8, 10);
+    cd.writeUInt16LE(dosTime, 12); cd.writeUInt16LE(dosDate, 14); cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(deflated.length, 20); cd.writeUInt32LE(rawLen, 24); cd.writeUInt16LE(name.length, 28);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(46 + name.length, 12); eocd.writeUInt32LE(30 + name.length + deflated.length, 16);
+    return Buffer.concat([lh, name, deflated, cd, name, eocd]);
+}
+
+// Seçili coinleri tek bir zip dosyasına paketler (sıkıştırma iş parçacığında yapılır, ana döngüyü kilitlemez)
+async function dxPack(ctx, idxList, cov, suffix, entryName) {
+    const n = ctx.nBars, ne = ctx.nEx;
+    let ohlcv = ctx.ohlcv, oi = ctx.oi, ls = ctx.ls;
+    if (idxList.length !== ctx.nSym) {
+        ohlcv = new Float32Array(idxList.length * 5 * n); oi = new Float32Array(idxList.length * ne); ls = new Float32Array(idxList.length * ne);
+        idxList.forEach((si, k) => {
+            ohlcv.set(ctx.ohlcv.subarray(si * 5 * n, (si + 1) * 5 * n), k * 5 * n);
+            oi.set(ctx.oi.subarray(si * ne, (si + 1) * ne), k * ne);
+            ls.set(ctx.ls.subarray(si * ne, (si + 1) * ne), k * ne);
+        });
+    }
+    let hb = Buffer.from(JSON.stringify(dxHeader(ctx, idxList, cov, suffix)), 'utf8');
+    const pad = (4 - ((8 + hb.length) % 4)) % 4;
+    if (pad) hb = Buffer.concat([hb, Buffer.alloc(pad, 0x20)]);
+    const raw = Buffer.allocUnsafe(8 + hb.length + 4 * (ohlcv.length + oi.length + ls.length));
+    raw.write('SPV1', 0, 'ascii'); raw.writeUInt32LE(hb.length, 4); hb.copy(raw, 8);
+    let off = 8 + hb.length;
+    dxShuffleInto(ohlcv, raw, off); off += 4 * ohlcv.length; await btYield();
+    dxShuffleInto(oi, raw, off); off += 4 * oi.length;
+    dxShuffleInto(ls, raw, off);
+    const crc = await dxCrc32(raw);
+    const deflated = await new Promise((resolve, reject) => zlib.deflateRaw(raw, { level: 6 }, (e, b) => e ? reject(e) : resolve(b)));
+    return dxZipOne(entryName, raw.length, crc, deflated, new Date());
+}
+
+async function dxSendPacked(ctx, idxList, cov, suffix, baseName, caption) {
+    const stem = `${baseName}${suffix ? '_' + suffix : ''}`;
+    const buf = await dxPack(ctx, idxList, cov, suffix, stem + '.bin');
+    if (buf.length > DX_MAX_FILE && idxList.length > 1) {                // çok büyükse coinleri ikiye bölüp ayrı dosyalar gönder
+        const h = Math.ceil(idxList.length / 2);
+        const a = await dxSendPacked(ctx, idxList.slice(0, h), cov, suffix + 'a', baseName, caption);
+        const b = await dxSendPacked(ctx, idxList.slice(h), cov, suffix + 'b', baseName, caption);
+        return a.concat(b);
+    }
+    const fname = stem + '.zip', cap = caption + (suffix ? ` (parça ${suffix})` : '');
+    let sent = await btSendDocument(fname, buf, cap, 'application/zip');
+    if (!sent) { await sleep(3000); sent = await btSendDocument(fname, buf, cap, 'application/zip'); }
+    return [{ fname, bytes: buf.length, ok: !!sent }];
+}
+
+async function dxProgress(force) {
+    const now = Date.now();
+    if (!DXS.msgId) return;
+    if (!force && now - DXS.lastEdit < 25000) return;
+    DXS.lastEdit = now;
+    const el = Math.round((now - DXS.startedAt) / 1000);
+    const frac = DXS.total ? Math.min(1, DXS.done / DXS.total) : 0;
+    const filled = Math.round(frac * 12);
+    const bar = '█'.repeat(filled) + '░'.repeat(12 - filled);
+    const eta = (frac > 0.05 && frac < 1) ? ` | kalan ~${Math.max(1, Math.round(el * (1 - frac) / frac / 60))} dk` : '';
+    const text = `📦 <b>VERİ AKTARIMI ÇALIŞIYOR</b>\n${bar} ${DXS.done}/${DXS.total}\n📌 ${btEsc(DXS.phase)}\n⏱ ${Math.floor(el / 60)} dk ${el % 60} sn${eta}\n\n<i>Durdurmak için: /veri iptal</i>`;
+    try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: DXS.msgId, text, parse_mode: 'HTML' }); } catch (e) {}
+}
+
+// Tek paket: indir -> kapsam -> paketle -> gönder. Özet satırlarını döndürür.
+async function dxRunPacket(packet, packetNo, packetCount) {
+    DXS.srcOrder = ['bybit', 'binance', 'vision']; DXS.srcOk = {}; DXS.srcFail = {};
+    const ctx = dxMakeCtx(packet, Date.now());
+    const label = `Paket ${packet.id} (${packet.stepMin >= 1440 ? (packet.stepMin / 1440) + ' gün' : packet.stepMin >= 60 ? (packet.stepMin / 60) + ' saat' : packet.stepMin + ' dk'} mum × ${packet.months} ay)`;
+    DXS.phase = `${label}: veriler indiriliyor`;
+    await dxProgress(true);
+    let nextIdx = 0;
+    const doneSet = new Uint8Array(ctx.nSym);
+    const worker = async () => {
+        while (!DXS.cancel) {
+            const i = nextIdx++;
+            if (i >= ctx.nSym) return;
+            try { await dxFetchCoin(ctx, i); doneSet[i] = 1; } catch (e) { console.error('Veri aktarımı coin hatası', ctx.syms[i], e && e.message); }
+            DXS.done++;
+            await dxProgress(false);
+            if (Date.now() - DXS.startedAt > DX_MAX_RUN_MS) { DXS.timedOut = true; DXS.cancel = true; }
+            await btYield();
+        }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (DXS.cancel && !DXS.timedOut) return null;
+
+    DXS.phase = `${label}: paketleniyor ve gönderiliyor`;
+    await dxProgress(true);
+    const cov = dxCoverage(ctx);
+    const have = [], missing = [];
+    for (let i = 0; i < ctx.nSym; i++) {
+        if (ctx.src[i] && cov.valid[i] >= ctx.minBars) have.push(i); else missing.push(ctx.syms[i].replace('USDT', ''));
+    }
+    if (have.length === 0) throw new Error('Hiç fiyat verisi indirilemedi (borsalara erişilemiyor olabilir)');
+    const srcCnt = {};
+    for (const i of have) srcCnt[ctx.src[i]] = (srcCnt[ctx.src[i]] || 0) + 1;
+    const short = have.filter(i => cov.valid[i] < 0.9 * ctx.nBars).length;
+    const dateStr = new Date(ctx.endMs).toISOString().slice(0, 10);
+    const baseName = `veri_${packet.id}_${packet.stepMin}dk_${packet.months}ay_${dateStr}`;
+    const caption = `📎 Veri paketi ${packet.id} (${label.replace(/^Paket [A-Z] \(/, '').replace(/\)$/, '')}, ${have.length} coin). Bu dosyayı sohbete gönderin.`;
+    const files = await dxSendPacked(ctx, have, cov, '', baseName, caption);
+    const mb = (files.reduce((a, f) => a + f.bytes, 0) / 1048576).toFixed(1);
+    const okAll = files.every(f => f.ok);
+    let msg = `${okAll ? '✅' : '⚠️'} <b>${btEsc(label)}</b> ${okAll ? 'hazır' : 'dosya gönderilemedi'}\n`;
+    msg += `Coin: <b>${have.length}/${ctx.nSym}</b> | Kaynak: ${Object.keys(srcCnt).map(s => `${s} ${srcCnt[s]}`).join(', ')}${short ? ` | kısa geçmiş: ${short}` : ''}\n`;
+    msg += `Fonlama: ${ctx.has.fr.reduce((a, x) => a + x, 0)} | Açık pozisyon: ${ctx.has.oi.reduce((a, x) => a + x, 0)} | Uzun/kısa oranı: ${ctx.has.ls.reduce((a, x) => a + x, 0)} coin\n`;
+    if (missing.length) msg += `⚠️ Verisi alınamayan: ${btEsc(missing.slice(0, 20).join(', '))}${missing.length > 20 ? '…' : ''}\n`;
+    msg += `📦 ${files.length} dosya, toplam ${mb} MB${DXS.timedOut ? '\n⏱ Süre sınırı doldu: veri kısmi olabilir.' : ''}`;
+    await sendTelegramMessage(msg);
+    return { files, have: have.length, ok: okAll };
+}
+
+async function dxRun(which, replyToId) {
+    DXS.running = true; DXS.cancel = false; DXS.timedOut = false; DXS.startedAt = Date.now(); DXS.lastEdit = 0; DXS.msgId = null;
+    DXS.phase = 'hazırlık'; DXS.done = 0; DXS.total = TARGET_COINS.length * which.length;
+    let allOk = true, any = false;
+    try {
+        const first = await sendTelegramMessage(`📦 <b>VERİ AKTARIMI BAŞLADI</b> (${which.map(w => 'Paket ' + w).join(' + ')}, ${TARGET_COINS.length} coin)\nGeçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa oranı indirilip sıkıştırılmış dosya olarak buraya gönderilecek.\n⏳ Tahmini süre: sunucu hızına göre 15-60 dk. Bot bu sırada normal çalışmaya devam eder.\n\n<i>Durdurmak için: /veri iptal</i>`, replyToId);
+        DXS.msgId = first && first.message_id ? first.message_id : null;
+        let no = 0;
+        for (const pid of which) {
+            if (DXS.cancel) break;
+            no++;
+            const r = await dxRunPacket(DX_PACKETS[pid], no, which.length);
+            if (r === null) break;
+            any = true;
+            if (!r.ok) allOk = false;
+            if (DXS.timedOut) break;
+        }
+        if (DXS.cancel && !DXS.timedOut) {
+            if (DXS.msgId) { try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: DXS.msgId, text: '🛑 <b>VERİ AKTARIMI İPTAL EDİLDİ.</b>', parse_mode: 'HTML' }); } catch (e) {} }
+            await sendTelegramMessage('🛑 Veri aktarımı iptal edildi.');
+        } else if (any) {
+            const el = Math.round((Date.now() - DXS.startedAt) / 60000);
+            if (DXS.msgId) { try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: DXS.msgId, text: `${allOk ? '✅' : '⚠️'} <b>VERİ AKTARIMI BİTTİ</b> (${el} dk)`, parse_mode: 'HTML' }); } catch (e) {} }
+            await sendTelegramMessage(allOk ? `📥 Gelen dosyaların <b>hepsini</b> indirip bu sohbete (Claude'a) gönderin. Dosyaları (.zip) açmanıza gerek yok.` : `⚠️ Bazı dosyalar gönderilemedi. Tekrar denemek için <b>/veri</b> yazın (belirli paket: <b>/veri a</b>, <b>/veri b</b> veya <b>/veri c</b>).`);
+        }
+    } catch (e) {
+        console.error('Veri aktarımı hatası:', e && e.message);
+        await sendTelegramMessage(`⚠️ <b>Veri aktarımı durdu:</b> ${btEsc(e && e.message ? e.message : 'bilinmeyen hata')}\nCanlı bot etkilenmedi. Tekrar denemek için /veri yazın.`);
+    } finally {
+        DXS.running = false; DXS.cancel = false; DXS.msgId = null;
+    }
+}
+
+async function dxHandleCommand(rawTxt, msgId) {
+    const parts = rawTxt.trim().split(/\s+/);
+    const arg = normalizeCommandText(parts[1] || '');
+    if (arg === 'iptal' || arg === 'dur' || arg === 'durdur') {
+        if (!DXS.running) return sendTelegramMessage(`ℹ️ Çalışan veri aktarımı yok.`, msgId);
+        DXS.cancel = true;
+        return sendTelegramMessage(`🛑 Veri aktarımı durduruluyor...`, msgId);
+    }
+    if (arg === 'durum') {
+        if (!DXS.running) return sendTelegramMessage(`ℹ️ Çalışan veri aktarımı yok. Başlatmak için: <b>/veri</b>`, msgId);
+        DXS.lastEdit = 0;
+        return dxProgress(true);
+    }
+    if (DXS.running) return sendTelegramMessage(`⏳ Veri aktarımı zaten çalışıyor (${DXS.done}/${DXS.total}). Durum: <b>/veri durum</b> | Durdurmak: <b>/veri iptal</b>`, msgId);
+    if (BTS.running) return sendTelegramMessage(`⏳ Backtest çalışıyor; bitince <b>/veri</b> yazın (iki iş aynı anda çalışmaz).`, msgId);
+    let which = ['A', 'B', 'C'];
+    if (arg === 'a' || arg === 'ince' || arg === 'kisa') which = ['A'];
+    else if (arg === 'b' || arg === 'uzun') which = ['B'];
+    else if (arg === 'c' || arg === 'gunluk') which = ['C'];
+    dxRun(which, msgId).catch(e => console.error('dxRun', e && e.message));    // beklemeden arka planda çalışır
 }
 
 // ==========================================
