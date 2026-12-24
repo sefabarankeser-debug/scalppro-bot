@@ -1972,6 +1972,7 @@ async function handleSingleTelegramCommand(message) {
     if ((normTxt === 'logyukle' || normTxt === '/logyukle') && message.reply_to_message && message.reply_to_message.document) {
         return restoreSignalLogFromDocument({ document: message.reply_to_message.document, message_id: msgId });
     }
+    if (normTxt.startsWith('/backtest') || normTxt.startsWith('backtest')) return btHandleCommand(rawTxt, msgId);
     if (normTxt === 'dip' || normTxt === '/dip') return scanExtremes('DIP', msgId);
     if (normTxt === 'tepe' || normTxt === '/tepe') return scanExtremes('TEPE', msgId);
 
@@ -2034,7 +2035,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -2461,6 +2462,868 @@ async function scanMarket() {
     } catch (err) {
         console.error('Tarama hatası:', err && err.message);
     }
+}
+
+// ==========================================
+// 10. BACKTEST MOTORU (/backtest)
+// ==========================================
+// Amaç: botun KANDİL TABANLI kurallarını geçmiş veride aynen çalıştırmak ve sonucu aynı coin / aynı gün
+// RASTGELE girişlerle kıyaslamak ("sinyal rastgeleden iyi mi?"). Canlıda olup geçmişte bulunamayan filtreler
+// (açık pozisyon, fonlama, uzun/kısa oranı, BTC dominansı) burada yok sayılır.
+// Canlı akışa dokunmaz (kasa, kayıt, açık işlemler değişmez); aynı anda tek backtest çalışır.
+// ÖNEMLİ: scanMarket / checkActiveTrades kurallarını değiştirirseniz buradaki btTrigger / btFull / btSimTrade
+// fonksiyonlarını da aynı şekilde güncelleyin.
+const BT_STEP = 5 * 60 * 1000;              // taban veri: 5 dk mum
+const BT_SLOT = 15 * 60 * 1000;
+const BT_HOLD_BARS = 72;                    // canlıdaki 6 saatlik zaman aşımı = 72 adet 5 dk mum
+const BT_WARMUP_MS = 8 * 24 * 60 * 60 * 1000; // gösterge ısınması + 7 günlük BTC rejimi için
+const BT_RANDOM_PER_SIGNAL = 4;             // her sinyale karşılık aynı coin/aynı gün rastgele giriş sayısı
+const BT_MAX_RUN_MS = 90 * 60 * 1000;       // güvenlik: en fazla 90 dk
+const BTS = { running: false, cancel: false, startedAt: 0, msgId: null, lastEdit: 0, phase: '', done: 0, total: 0, srcOrder: [], srcOk: {}, srcFail: {} };
+const btYield = () => new Promise(r => setImmediate(r));
+const btEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function btRng(seed) {
+    let a = seed >>> 0;
+    return function () {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+// ---------- Veri indirme (Bybit -> Binance Futures -> Binance Vision) ----------
+function btGet(url, timeoutMs = 15000) {
+    return new Promise((resolve) => {
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        try {
+            const req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, timeout: timeoutMs }, (res) => {
+                let data = '';
+                res.on('data', c => { data += c; });
+                res.on('end', () => {
+                    let json = null;
+                    try { json = JSON.parse(data); } catch (e) {}
+                    fin({ status: res.statusCode, json });
+                });
+                res.on('error', () => fin({ status: 0, json: null }));
+            });
+            req.on('timeout', () => { req.destroy(); fin({ status: 0, json: null }); });
+            req.on('error', () => fin({ status: 0, json: null }));
+        } catch (e) { fin({ status: 0, json: null }); }
+    });
+}
+
+async function btGetRetry(url) {
+    for (let a = 0; a < 4; a++) {
+        if (BTS.cancel) return null;
+        const r = await btGet(url, 15000);
+        if (r.status === 200 && r.json) {
+            if (r.json.retCode === 10006 || r.json.retCode === 10016 || r.json.retCode === 10018) { await sleep(2000 * (a + 1)); continue; }   // Bybit: istek sınırı / geçici hata -> bekle, tekrar dene
+            return r;
+        }
+        if (r.status === 403 || r.status === 451) { if (a >= 1) return r; await sleep(1000); continue; }   // bölge/erişim engeli: uzun bekleme boşuna
+        if (r.status === 429 || r.status === 418) { await sleep(1500 * (a + 1) * (a + 1)); continue; }       // hız sınırı: giderek artan bekleme
+        if (r.status >= 400 && r.status < 500) return r;      // örn. geçersiz sembol: çağıran karar verir
+        await sleep(500 * (a + 1));
+    }
+    return null;
+}
+
+// Veri, sondan başa doğru 1000 mumluk SABİT pencerelerle çekilir (borsanın sıralama/sınır davranışına bağımlı değildir) ve
+// ara dizi oluşturmadan doğrudan 5 dk ızgarasına (Float64Array) yazılır: bellek tasarrufu için.
+// Başarılıysa eklenen mum sayısını, kaynak hatalıysa -1 döndürür.
+async function btFetchRange(symbol, src, g, gridStart, startMs, endMs) {
+    const W = 1000;
+    const spotSym = symbol.startsWith('1000') ? symbol.replace(/^1000/, '') : symbol;
+    const mult = (symbol.startsWith('1000') && !spotSym.startsWith('1000')) ? 1000 : 1;
+    let wEnd = endMs, gotAny = false, emptyStreak = 0, total = 0;
+    for (let page = 0; page < 600; page++) {
+        if (BTS.cancel) return -1;
+        const wStart = Math.max(startMs, wEnd - (W - 1) * BT_STEP);
+        let list = null, m = 1;
+        if (src === 'bybit') {
+            const r = await btGetRetry(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${symbol}&interval=5&start=${wStart}&end=${wEnd}&limit=${W}`);
+            if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) return -1;
+            list = r.json.result.list;
+        } else if (src === 'binance') {
+            const r = await btGetRetry(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=5m&startTime=${wStart}&endTime=${wEnd}&limit=${W}`);
+            if (!r || !Array.isArray(r.json)) return -1;
+            list = r.json;
+        } else {
+            const r = await btGetRetry(`https://data-api.binance.vision/api/v3/klines?symbol=${spotSym}&interval=5m&startTime=${wStart}&endTime=${wEnd}&limit=${W}`);
+            if (!r || !Array.isArray(r.json)) return -1;
+            list = r.json; m = mult;
+        }
+        let added = 0;
+        for (const k of list) {
+            const t = Number(k[0]);
+            if (t >= wStart && t <= wEnd && btPut(g, gridStart, t, +k[1] * m, +k[2] * m, +k[3] * m, +k[4] * m, +k[5])) added++;
+        }
+        total += added;
+        if (list.length === 0) {
+            emptyStreak++;
+            if (gotAny || emptyStreak >= 3) break;      // listelenmeden önceki döneme ulaşıldı (ya da coin yok)
+        } else { gotAny = true; emptyStreak = 0; }
+        if (wStart <= startMs) break;
+        wEnd = wStart;                                  // 1 mumluk bindirme: sınırda mum kaybı olmasın (çift kayıt btPut'ta atılır)
+        await sleep(src === 'bybit' ? 60 : 120);
+    }
+    return total;
+}
+
+// Kaynakları sırayla dener; ilk yeterli (>=300 mum) olanı biten ızgara olarak döndürür, yoksa null
+async function btFetchCoin(symbol, gridStart, nBars, endMs) {
+    const order = BTS.srcOrder.filter(s => !((BTS.srcFail[s] || 0) >= 4 && !(BTS.srcOk[s] || 0)));
+    for (const src of order) {
+        if (BTS.cancel) return null;
+        const g = btNewGrid(nBars);
+        const cnt = await btFetchRange(symbol, src, g, gridStart, gridStart, endMs);
+        if (cnt >= 300) { BTS.srcOk[src] = (BTS.srcOk[src] || 0) + 1; return btFinishGrid(g); }
+        BTS.srcFail[src] = (BTS.srcFail[src] || 0) + 1;
+    }
+    return null;
+}
+
+// ---------- 5 dk ızgara, 15m/1H/4H birleştirme ----------
+function btNewGrid(nBars) {
+    return { o: new Float64Array(nBars), h: new Float64Array(nBars), l: new Float64Array(nBars), c: new Float64Array(nBars), v: new Float64Array(nBars),
+        have: new Uint8Array(nBars), first: -1, last: -1, n: nBars, missing: 0 };
+}
+
+// Tek bir 5 dk mumu ızgaraya yazar; bozuk/çift/aralık dışı mumu atar (false döner)
+function btPut(g, gridStart, t, o, h, l, c, v) {
+    if (!(h >= l) || !(o > 0) || !(c > 0) || !(v >= 0)) return false;
+    const idx = (t - gridStart) / BT_STEP;
+    if (idx < 0 || idx >= g.n || idx !== Math.floor(idx) || g.have[idx]) return false;
+    g.o[idx] = o; g.h[idx] = h; g.l[idx] = l; g.c[idx] = c; g.v[idx] = v; g.have[idx] = 1;
+    if (g.first < 0 || idx < g.first) g.first = idx;
+    if (idx > g.last) g.last = idx;
+    return true;
+}
+
+// Aradaki eksik mumları önceki kapanışla (hacim 0) doldurur; ilk ile son gerçek mum arası
+function btFinishGrid(g) {
+    if (g.first < 0) return null;
+    let missing = 0;
+    for (let i = g.first + 1; i <= g.last; i++) {
+        if (!g.have[i]) { const pc = g.c[i - 1]; g.o[i] = pc; g.h[i] = pc; g.l[i] = pc; g.c[i] = pc; g.v[i] = 0; missing++; }
+    }
+    g.missing = missing;
+    g.have = null;
+    return g;
+}
+
+// Testler ve dosyadan yükleme için: satır dizisi [t,o,h,l,c,v] -> ızgara
+function btBuildGrid(rows, gridStart, nBars) {
+    const g = btNewGrid(nBars);
+    for (const r of rows) btPut(g, gridStart, r[0], r[1], r[2], r[3], r[4], r[5]);
+    return btFinishGrid(g);
+}
+
+// factor: 3 = 15m, 12 = 1H, 48 = 4H. Satır r, 5 dk barları [r*factor, (r+1)*factor) kapsar. Satır: [başlangıç ms, o, h, l, c, v]
+// Sadece tamamı gerçek veriyle dolu satırlar üretilir (firstRow'dan önce ve son gerçek barın ötesi boş kalır).
+function btAgg(g, factor, gridStart) {
+    const nRows = Math.floor(g.n / factor);
+    const rows = new Array(nRows);
+    const firstRow = Math.ceil(g.first / factor);
+    const lastRow = Math.floor((g.last + 1) / factor) - 1;
+    for (let r = firstRow; r <= lastRow; r++) {
+        const b0 = r * factor;
+        let hi = -Infinity, lo = Infinity, vol = 0;
+        for (let b = b0; b < b0 + factor; b++) {
+            if (g.h[b] > hi) hi = g.h[b];
+            if (g.l[b] < lo) lo = g.l[b];
+            vol += g.v[b];
+        }
+        rows[r] = [gridStart + b0 * BT_STEP, g.o[b0], hi, lo, g.c[b0 + factor - 1], vol];
+    }
+    return { rows, firstRow, lastRow };
+}
+
+function btCols(rows, n) {
+    const o = new Float64Array(n), h = new Float64Array(n), l = new Float64Array(n), c = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const k = rows[i]; if (k) { o[i] = k[1]; h[i] = k[2]; l[i] = k[3]; c[i] = k[4]; } }
+    return { o, h, l, c };
+}
+
+// 15m satırlarından (from..to) oluşmakta olan 1H/4H mumu. Hiç satır yoksa (tam saat başı) fiyatla başlayan boş mum
+function btPartial(rows15, from, to, price) {
+    if (from > to) return [0, price, price, price, price, 0];
+    let hi = -Infinity, lo = Infinity, vol = 0;
+    for (let i = from; i <= to; i++) {
+        const k = rows15[i];
+        if (k[2] > hi) hi = k[2];
+        if (k[3] < lo) lo = k[3];
+        vol += k[5];
+    }
+    return [rows15[from][0], rows15[from][1], hi, lo, rows15[to][4], vol];
+}
+
+function btWin1h(rows1h, rows15, r, first1h) {
+    const hs = Math.floor((r + 1) / 4);
+    const h1 = hs - 1;
+    const w = rows1h.slice(Math.max(first1h, h1 - 53), h1 + 1);
+    w.push(btPartial(rows15, hs * 4, r, rows15[r][4]));
+    return w;
+}
+
+function btWin4h(rows4h, rows15, r, first4h) {
+    const q = Math.floor((r + 1) / 16);
+    const h4 = q - 1;
+    const w = rows4h.slice(Math.max(first4h, h4 - 53), h4 + 1);
+    w.push(btPartial(rows15, q * 16, r, rows15[r][4]));
+    return w;
+}
+
+// BTC: erken başabaş koruması için her 5 dk barda canlıdaki DUMP/PUMP durumu; sinyal anı için 15 dk satır bağlamı ve 7 günlük rejim
+function btBuildBtc(gb) {
+    const n = gb.n;
+    const dump = new Uint8Array(n), pump = new Uint8Array(n);
+    for (let j = 0; j < n; j++) {
+        const r3 = Math.floor(j / 3) * 3;
+        const P = gb.c[j];
+        const oCur = gb.o[r3];
+        const oPrev = r3 >= 3 ? gb.o[r3 - 3] : oCur;
+        if (!(oCur > 0) || !(oPrev > 0)) continue;
+        const cc = (P - oCur) / oCur * 100, ct = (P - oPrev) / oPrev * 100;
+        if (cc <= -0.35 || ct <= -0.45) dump[j] = 1;
+        if (cc >= 0.35 || ct >= 0.45) pump[j] = 1;
+    }
+    const nRows = Math.floor(n / 3);
+    const rows = new Array(nRows).fill(null);
+    const reg = new Uint8Array(nRows);
+    for (let r = 2; r < nRows; r++) {
+        const b = (r + 1) * 3;
+        if (b - 1 >= n) break;
+        const P = gb.c[b - 1], oR = gb.o[r * 3], o2 = gb.o[(r - 2) * 3];
+        if (!(oR > 0) || !(o2 > 0)) continue;
+        // canlıda sinyal anında oluşmakta olan 15 dk mum yeni başlamıştır (değişim ~0); karar kapanan mumun gövdesinden gelir
+        const ch2 = (P - oR) / oR * 100;
+        rows[r] = { btcTrend: ch2 <= -0.45 ? 'DUMP' : (ch2 >= 0.45 ? 'PUMP' : 'NEUTRAL'), safe: Math.abs(ch2) < 1.8, change1h: (P - o2) / o2 * 100 };
+        const ref = b - 1 - 2016;     // 7 gün = 2016 adet 5 dk bar
+        if (ref >= 0 && gb.c[ref] > 0) {
+            const ret = (P / gb.c[ref] - 1) * 100;
+            reg[r] = ret > 3 ? 1 : (ret < -3 ? 2 : 0);   // 0 yatay, 1 yükseliş, 2 düşüş
+        }
+    }
+    return { dump, pump, rows, reg };
+}
+
+// ---------- Hızlı StochRSI: calculateStochRSI ile BİREBİR aynı sonuç (55 kapanış penceresi, sıfır bellek tahsisi) ----------
+const BT_RSI = new Float64Array(64), BT_STO = new Float64Array(64), BT_KV = new Float64Array(64), BT_DV = new Float64Array(64);
+const BT_ST = { k: 50, d: 50, prevK: 50, prevD: 50, bull: false, bear: false };
+function btStoch(c, e) {
+    const s = e - 54;
+    let gains = 0, losses = 0;
+    for (let i = 1; i <= 14; i++) {
+        const ch = c[s + i] - c[s + i - 1];
+        if (ch > 0) gains += ch; else losses += Math.abs(ch);
+    }
+    let avgGain = gains / 14, avgLoss = losses / 14;
+    BT_RSI[0] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - (100 / (1 + (avgGain / avgLoss)));
+    for (let i = 15; i <= 54; i++) {
+        const ch = c[s + i] - c[s + i - 1];
+        avgGain = (avgGain * 13 + (ch > 0 ? ch : 0)) / 14;
+        avgLoss = (avgLoss * 13 + (ch < 0 ? Math.abs(ch) : 0)) / 14;
+        BT_RSI[i - 14] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - (100 / (1 + (avgGain / avgLoss)));
+    }
+    for (let i = 13; i <= 40; i++) {
+        let lo = BT_RSI[i - 13], hi = lo;
+        for (let j = i - 12; j <= i; j++) { const v = BT_RSI[j]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        BT_STO[i - 13] = hi === lo ? 50 : ((BT_RSI[i] - lo) / (hi - lo)) * 100;
+    }
+    for (let i = 2; i <= 27; i++) BT_KV[i - 2] = (BT_STO[i - 2] + BT_STO[i - 1] + BT_STO[i]) / 3;
+    for (let i = 2; i <= 25; i++) BT_DV[i - 2] = (BT_KV[i - 2] + BT_KV[i - 1] + BT_KV[i]) / 3;
+    const k = Math.round(BT_KV[25]), d = Math.round(BT_DV[23]), prevK = Math.round(BT_KV[24]), prevD = Math.round(BT_DV[22]);
+    BT_ST.k = k; BT_ST.d = d; BT_ST.prevK = prevK; BT_ST.prevD = prevD;
+    BT_ST.bull = (k > d && k >= prevK + 2 && (prevK <= prevD + 2 || k - d >= 3));
+    BT_ST.bear = (k < d && k <= prevK - 2 && (prevK >= prevD - 2 || d - k >= 3));
+    return BT_ST;
+}
+
+// ---------- Çıkış simülatörü: checkActiveTrades kurallarının 5 dk mum karşılığı ----------
+// Sıra (canlıdakiyle aynı): erken başabaş -> TP2 -> TP1 -> iz süren stop -> stop; 6 saat sonra kapanış fiyatından zaman aşımı.
+// Mum içi yol: yeşil mumda açılış->dip->tepe->kapanış, kırmızı mumda açılış->tepe->dip->kapanış (sinyal ve rastgele girişlere aynı kural).
+// Çıktı: R (risk = stop mesafesi), tip kodu, çıkış mum indeksi, TP1 olup olmadığı, erken başabaş, MFE/MAE (R), olay listesi [mumİndeksi, R katkısı]
+const BT_TYPE = { STOP: 0, EARLY_BE: 1, TP1_BE: 2, TRAIL: 3, TP2: 4, TIMEOUT: 5, TIMEOUT_TP1: 6 };
+const BT_TYPE_NAMES = ['STOP', 'ERKEN_BA', 'TP1_BA', 'IZ_SUREN', 'TP2', 'ZAMAN_ASIMI', 'ZAMAN_ASIMI_TP1'];
+const BT_RES = { R: 0, type: 0, exitBar: 0, tp1: 0, early: 0, mfe: 0, mae: 0, ev: null };
+function btSimTrade(g, adv, i0, E, dir, slPct, tp1Pct, tp2Pct, wantEv) {
+    const F = TP1_CLOSE_FRACTION, RT = ROUND_TRIP_COST, XS = STOP_EXTRA_SLIPPAGE;
+    const risk = slPct / 100;
+    const trailLvl = tp1Pct + (tp2Pct - tp1Pct) * 0.5;
+    const last = i0 + BT_HOLD_BARS - 1;
+    const ev = wantEv ? [] : null;
+    let sl = -slPct, tp1Hit = false, trail = false, shock = false;
+    let acc = 0, type = -1, exitBar = -1, mfe = 0, mae = 0;
+    const book = (b, frac, x, isStop) => { const v = frac * ((x / 100) - RT - (isStop ? XS : 0)); acc += v; if (ev) ev.push([b, v / risk]); };
+
+    // true dönerse işlem kapandı
+    const apply = (p, b) => {
+        for (let guard = 0; guard < 8; guard++) {
+            if (!tp1Hit && !shock && p < tp1Pct) {
+                if (p >= tp1Pct * 0.70 || (p >= 0.50 && adv[b] === 1)) { shock = true; sl = 0; continue; }
+            }
+            if (p >= tp2Pct) {
+                if (!tp1Hit) { book(b, F, tp1Pct, false); tp1Hit = true; }
+                book(b, 1 - F, tp2Pct, false);
+                type = BT_TYPE.TP2; exitBar = b; return true;
+            }
+            if (!tp1Hit && p >= tp1Pct) { tp1Hit = true; sl = 0; book(b, F, tp1Pct, false); continue; }
+            if (tp1Hit && !trail && p >= trailLvl) { trail = true; sl = tp1Pct; continue; }
+            if (p <= sl) {
+                if (trail) { book(b, 1 - F, tp1Pct, false); type = BT_TYPE.TRAIL; }
+                else if (tp1Hit || shock) { book(b, tp1Hit ? (1 - F) : 1, 0, true); type = tp1Hit ? BT_TYPE.TP1_BE : BT_TYPE.EARLY_BE; }
+                else { book(b, 1, -slPct, true); type = BT_TYPE.STOP; }
+                exitBar = b; return true;
+            }
+            return false;
+        }
+        return false;
+    };
+
+    for (let b = i0; b <= last; b++) {
+        const o = g.o[b], h = g.h[b], l = g.l[b], c = g.c[b];
+        const xa = c >= o ? l : h, xb = c >= o ? h : l;
+        const pa = dir * (xa / E - 1) * 100, pb = dir * (xb / E - 1) * 100, pc = dir * (c / E - 1) * 100;
+        if (pa > mfe) mfe = pa; if (pa < mae) mae = pa;
+        if (apply(pa, b)) break;
+        if (pb > mfe) mfe = pb; if (pb < mae) mae = pb;
+        if (apply(pb, b)) break;
+        if (pc > mfe) mfe = pc; if (pc < mae) mae = pc;
+        if (apply(pc, b)) break;
+        if (b === last) {
+            // 6 saatlik zaman aşımı: kapanış fiyatından (TP1 alındıysa sadece kalan yarı)
+            if (tp1Hit) { book(b, 1 - F, pc, false); type = BT_TYPE.TIMEOUT_TP1; }
+            else { book(b, 1, pc, false); type = BT_TYPE.TIMEOUT; }
+            exitBar = b;
+        }
+    }
+    BT_RES.R = acc / risk; BT_RES.type = type; BT_RES.exitBar = exitBar;
+    BT_RES.tp1 = tp1Hit ? 1 : 0; BT_RES.early = shock ? 1 : 0;
+    BT_RES.mfe = mfe / slPct; BT_RES.mae = mae / slPct; BT_RES.ev = ev;
+    return BT_RES;
+}
+
+// ---------- Sinyal özellikleri ve filtreler (scanMarket ile aynı fonksiyonlar, aynı pencereler) ----------
+// rej bitleri: 1 hacim ölü, 2 testere (ADX<19, kurumsal onay yok), 8 göreli zayıflık (RS), 16 1H trend/momentum, 32 4H baskı, 64 kalite eşiği
+// Not: canlıdaki dominans, fonlama, uzun/kısa oranı ve OI filtreleri geçmişte yok; kalite puanında "uzun/kısa oranı ≤58" +1 varsayılır
+// (canlı kayıtlarda sinyallerin %94'ünde doğruydu), OI ve dominans +0 sayılır.
+function btMakeEvent(cx, r, isLong, prof, stk) {
+    const rows15 = cx.rows15;
+    const w15 = rows15.slice(r - 54, r + 1);
+    const highs = w15.map(k => k[2]), lows = w15.map(k => k[3]), closes = w15.map(k => k[4]);
+    const price = closes[closes.length - 1];
+    const brow = cx.btc.rows[r];
+    const volData = analyze15MVolume(w15);
+    const adxData = calculateADX(highs, lows, closes);
+    const smc = detectSmartMoneyStructure(w15);
+    const sweep = detectLiquiditySweep(w15);
+    let rej = 0;
+    if (!volData.isAlive) rej |= 1;
+    if (adxData.isChoppy) {
+        const inst = (isLong && sweep.bullSweep) || (!isLong && sweep.bearSweep) || ((smc.hasOB || smc.hasFVG) && volData.isSpike);
+        if (!inst) rej |= 2;
+    }
+    const w1h = btWin1h(cx.rows1h, rows15, r, cx.first1h);
+    if (w1h.length < 25) return null;
+    const w4h = btWin4h(cx.rows4h, rows15, r, cx.first4h);
+    const closes1h = w1h.map(k => k[4]);
+    const rsi1h = Math.round(calculateRSI(closes1h, 14));
+    const ema50 = calculateEMA(closes1h, 50) || calculateEMA(closes1h, 20);
+    const cp1h = closes1h[closes1h.length - 1];
+    const mom1h = analyze1HMomentum(w1h);
+    const rsDiff = mom1h.curChange - parseFloat(brow.change1h.toFixed(2));
+    const rsStrong = (isLong && rsDiff >= 0.15) || (!isLong && rsDiff <= -0.15);
+    if ((isLong && rsDiff < -0.85 && !sweep.bullSweep) || (!isLong && rsDiff > 0.85 && !sweep.bearSweep)) rej |= 8;
+    const canLong1H = ((cp1h >= ema50 * 0.996 && rsi1h >= 46 && rsi1h <= 72) || (sweep.bullSweep && rsi1h >= 42)) && !mom1h.isWaterfall;
+    const canShort1H = ((cp1h <= ema50 * 1.004 && rsi1h <= 54 && rsi1h >= 28) || (sweep.bearSweep && rsi1h <= 58)) && !mom1h.isRocket;
+    let candle = { netGain: 0, lastCandleChange: 0, isBearDominance: false, isBullDominance: false, isRanging: true };
+    if (w4h.length >= 20) candle = analyze4HCandles(w4h);
+    if (isLong ? !canLong1H : !canShort1H) rej |= 16;
+    if (isLong ? (candle.isBearDominance || candle.lastCandleChange <= -1.10) : (candle.isBullDominance || candle.lastCandleChange >= 1.10)) rej |= 32;
+
+    const atr15 = calculateATR(highs, lows, closes, 14);
+    const fast = adxData.adx < 24 || candle.isRanging;
+    const tp1Mult = fast ? 0.85 : (adxData.isStrongTrend ? 1.05 : 0.95);
+    const tp2Mult = fast ? 1.90 : (adxData.isStrongTrend ? 2.40 : 2.10);
+    const rawAtrDist = atr15 ? (atr15 * prof.atrMultiplier) : (price * 0.015);
+    const stopDist = Math.min(price * 0.0320, Math.max(price * 0.0110, rawAtrDist));
+    const slPct = stopDist / price * 100, tp1Pct = stopDist * tp1Mult / price * 100, tp2Pct = stopDist * tp2Mult / price * 100;
+
+    const q = evaluateSignalQuality(isLong ? 'LONG' : 'SHORT', stk, volData, { longPct: 50, shortPct: 50 }, candle, smc, adxData, sweep, { isInflow: false }, rsStrong, null);
+    if (q.score < 3 && !sweep.bullSweep && !sweep.bearSweep && !smc.hasOB) rej |= 64;
+    const blk = (volData.ratio >= MAX_VOLUME_RATIO) ? 1 : ((BLOCK_MEME && prof.group === 'MEME') ? 2 : 0);
+
+    return {
+        price, rej, blk, slPct, tp1Pct, tp2Pct, sc: q.score,
+        k: stk.k, adx: adxData.adx, vol: volData.ratio, spike: volData.isSpike ? 1 : 0,
+        smc: (smc.hasOB || smc.hasFVG) ? 1 : 0, ob: smc.hasOB ? 1 : 0,
+        sweep: (isLong ? sweep.bullSweep : sweep.bearSweep) ? 1 : 0,
+        rsDiff, rsi1h, e50d: ema50 ? (cp1h / ema50 - 1) * 100 : 0, c4: candle.lastCandleChange, n4: candle.netGain,
+        fast: fast ? 1 : 0, strong: adxData.isStrongTrend ? 1 : 0
+    };
+}
+
+// Karşılaştırma ölçüsü: aynı coin, aynı yön, sinyalin işlem süresi (6 saat) BİTTİKTEN sonraki 2 gün içinde rastgele zamanlarda girişler
+// (BTC güvenlik koşulları aynı), sinyalle AYNI stop/TP mesafeleri ve AYNI çıkış kuralları. Dönen: [ortalama R, TP1 oranı, adet]
+// Neden sinyalden SONRA: sinyal bir dip/tepe anında seçildiği için ondan önceki saatlerin fiyat yolu o harekete bağlıdır (koşullu yol),
+// bu da "öncesi" girişleri adil olmaktan çıkarır. Sonrasındaki fiyat yolu ise sinyalden bağımsız ve adil bir referanstır.
+function btRandomBaseline(cx, r, isLong, ev, seed) {
+    const g = cx.g, dir = isLong ? 1 : -1, adv = isLong ? cx.btc.dump : cx.btc.pump;
+    const lo = Math.max(r + 25, cx.rMinRandom), hi = Math.min(r + 25 + 191, cx.rMaxRandom);
+    const cand = [];
+    for (let q = lo; q <= hi; q++) {
+        const br = cx.btc.rows[q];
+        if (!br || !br.safe) continue;
+        if (isLong ? br.btcTrend === 'DUMP' : br.btcTrend === 'PUMP') continue;
+        cand.push(q);
+    }
+    if (cand.length === 0) return [0, 0, 0];
+    const rng = btRng(seed);
+    const m = Math.min(BT_RANDOM_PER_SIGNAL, cand.length);
+    let sumR = 0, sumH = 0;
+    for (let i = 0; i < m; i++) {
+        const j = i + Math.floor(rng() * (cand.length - i));
+        const t = cand[j]; cand[j] = cand[i]; cand[i] = t;
+        const i0 = (t + 1) * 3;
+        const E = g.c[i0 - 1];
+        const res = btSimTrade(g, adv, i0, E, dir, ev.slPct, ev.tp1Pct, ev.tp2Pct, false);
+        sumR += res.R; sumH += res.tp1;
+    }
+    return [sumR / m, sumH / m, m];
+}
+
+// ---------- Sütunlar (dosya ve istatistik için) ----------
+const BT_COLS = ['t', 'si', 'd', 'g', 'k', 'adx', 'vol', 'sp', 'smc', 'ob', 'sw', 'rsd', 'rsi1', 'e50', 'c4', 'n4', 'btc', 'reg', 'fast', 'str',
+    'sl', 'tp1', 'tp2', 'sc', 'rej', 'blk', 'live', 'R', 'ty', 'hit', 'erl', 'xb', 'mfe', 'mae', 'rr', 'rh', 'rn'];
+const BC = {};
+BT_COLS.forEach((n, i) => { BC[n] = i; });
+
+// ---------- Tek coin: tüm 15 dk mumları sırayla gez, sinyalleri üret, simüle et, rastgele giriş kıyasını ekle ----------
+async function btProcessCoin(cx, symIdx, sym, grp, out) {
+    const g = cx.g;
+    const prof = Object.assign({}, BASE_PROFILES[grp], { group: grp, consecutiveStops: 0, quarantineUntil: 0 });
+    const base = BASE_PROFILES[grp];
+    const c15 = cx.cols15.c, o15 = cx.cols15.o, h15 = cx.cols15.h, l15 = cx.cols15.l;
+    let openUntil = 0, lastOpenT = -Infinity, nlLast = -Infinity;
+    let cnt = 0;
+    const rFrom = Math.max(cx.rEvalFrom, cx.firstRow15 + 54 + 4);
+    for (let r = rFrom; r <= cx.rEvalTo; r++) {
+        if ((r & 255) === 0) { await btYield(); if (BTS.cancel && !BTS.timedOut) return cnt; }
+        const T = cx.gridStart + (r + 1) * BT_SLOT;
+        if (openUntil > T) continue;                          // coinde açık işlem varken yeni sinyal aranmaz
+        if (prof.quarantineUntil > T) continue;
+        const brow = cx.btc.rows[r];
+        if (!brow || !brow.safe) continue;
+        if (T - lastOpenT < 60 * 60 * 1000) continue;         // aynı coine 60 dk bekleme
+        const cO = o15[r], cC = c15[r], cH = h15[r], cL = l15[r], pO = o15[r - 1], pC = c15[r - 1];
+        const body = Math.abs(cC - cO), lowW = Math.min(cO, cC) - cL, upW = cH - Math.max(cO, cC);
+        const bullRev = (cC > cO && upW <= body * 1.8) || (pC > pO && cC >= pC && lowW >= upW);
+        const bearRev = (cC < cO && lowW <= body * 1.8) || (pC < pO && cC <= pC && upW >= lowW);
+        const longOK = bullRev && brow.btcTrend !== 'DUMP';
+        const shortOK = bearRev && brow.btcTrend !== 'PUMP';
+        if (!longOK && !shortOK) continue;
+        const st = btStoch(c15, r);
+        const isLong = longOK && st.k <= prof.stochLong && st.bull;
+        const isShort = shortOK && st.k >= prof.stochShort && st.bear;
+        if (!isLong && !isShort) continue;
+
+        const ev = btMakeEvent(cx, r, isLong, prof, st);
+        if (!ev) continue;
+        const isLive = ev.rej === 0 && ev.blk === 0;
+        if (!isLive && (T - nlLast < 60 * 60 * 1000)) continue;   // elenen/gölge sinyallerde de aynı coine 60 dk aralık
+        const i0 = (r + 1) * 3;
+        if (i0 + BT_HOLD_BARS - 1 > g.last) continue;             // verinin son 6 saati: sonuç bilinmiyor
+        const dir = isLong ? 1 : -1;
+        const res = btSimTrade(g, isLong ? cx.btc.dump : cx.btc.pump, i0, ev.price, dir, ev.slPct, ev.tp1Pct, ev.tp2Pct, isLive);
+        const R = res.R, type = res.type, exitBar = res.exitBar, tp1 = res.tp1, early = res.early, mfe = res.mfe, mae = res.mae;
+        const evList = res.ev;                                    // BT_RES yeniden kullanılır; değerleri hemen kopyaladık
+        const exitEnd = cx.gridStart + (exitBar + 1) * BT_STEP;
+
+        if (isLive) {
+            openUntil = exitEnd;
+            lastOpenT = T;
+            // handleTradeResult karşılığı (sadece gerçek STOP ve TP1 profili etkiler)
+            if (type === BT_TYPE.STOP) {
+                prof.consecutiveStops++;
+                prof.stochLong = Math.max(10, prof.stochLong - 3);
+                prof.stochShort = Math.min(90, prof.stochShort + 3);
+                prof.atrMultiplier = Math.min(3.2, parseFloat((prof.atrMultiplier + 0.15).toFixed(2)));
+                if (prof.consecutiveStops >= 3) { prof.quarantineUntil = exitEnd + 24 * 60 * 60 * 1000; prof.consecutiveStops = 0; }
+            } else if (tp1) {
+                prof.consecutiveStops = 0;
+                prof.stochLong = Math.min(base.stochLong, prof.stochLong + 1);
+                prof.stochShort = Math.max(base.stochShort, prof.stochShort - 1);
+                prof.atrMultiplier = Math.max(base.atrMultiplier, parseFloat((prof.atrMultiplier - 0.05).toFixed(2)));
+            }
+        } else {
+            nlLast = T;
+        }
+
+        const rb = btRandomBaseline(cx, r, isLong, ev, ((symIdx + 1) * 1000003 + r * 7919 + (isLong ? 1 : 2)) >>> 0);
+        const f2 = (x) => Math.round(x * 100) / 100;
+        const row = [
+            Math.round(T / 1000), symIdx, dir, grp === 'MAJOR' ? 0 : (grp === 'MEME' ? 1 : 2),
+            ev.k, ev.adx, f2(ev.vol), ev.spike, ev.smc, ev.ob, ev.sweep, f2(ev.rsDiff), ev.rsi1h, f2(ev.e50d), f2(ev.c4), f2(ev.n4),
+            brow.btcTrend === 'DUMP' ? 1 : (brow.btcTrend === 'PUMP' ? 2 : 0), cx.btc.reg[r], ev.fast, ev.strong,
+            f2(ev.slPct), f2(ev.tp1Pct), f2(ev.tp2Pct), ev.sc, ev.rej, ev.blk, isLive ? 1 : 0,
+            Math.round(R * 1000) / 1000, type, tp1, early, exitBar - i0 + 1, f2(mfe), f2(mae),
+            Math.round(rb[0] * 1000) / 1000, Math.round(rb[1] * 100) / 100, rb[2]
+        ];
+        out.rows.push(row);
+        if (isLive) {
+            // kasa simülasyonu için olay zamanları (ms) ve R katkıları
+            out.live.push({ T, end: exitEnd, dir, si: symIdx, slPct: ev.slPct, evs: evList.map(e => [cx.gridStart + (e[0] + 1) * BT_STEP, e[1]]), R });
+        }
+        cnt++;
+    }
+    return cnt;
+}
+
+// ---------- İstatistik: gün bazlı kümeli bootstrap (aynı gündeki sinyaller birbirine bağlıdır) ----------
+function btBoot(vals, days, B = 800, seed = 20261224) {
+    const n = vals.length;
+    if (n === 0) return { mean: NaN, lo: NaN, hi: NaN, n: 0, nc: 0 };
+    const idx = new Map(), S = [], N = [];
+    for (let i = 0; i < n; i++) {
+        let c = idx.get(days[i]);
+        if (c === undefined) { c = S.length; idx.set(days[i], c); S.push(0); N.push(0); }
+        S[c] += vals[i]; N[c]++;
+    }
+    const nc = S.length;
+    let tS = 0, tN = 0;
+    for (let c = 0; c < nc; c++) { tS += S[c]; tN += N[c]; }
+    const mean = tS / tN;
+    if (nc < 5) return { mean, lo: NaN, hi: NaN, n, nc };
+    const rng = btRng(seed);
+    const bs = new Float64Array(B);
+    for (let b = 0; b < B; b++) {
+        let s = 0, m = 0;
+        for (let i = 0; i < nc; i++) { const c = Math.floor(rng() * nc); s += S[c]; m += N[c]; }
+        bs[b] = m > 0 ? s / m : 0;
+    }
+    bs.sort();
+    return { mean, lo: bs[Math.floor(B * 0.025)], hi: bs[Math.min(B - 1, Math.floor(B * 0.975))], n, nc };
+}
+
+function btSummarize(sel, withCI) {
+    const n = sel.length;
+    if (!n) return { n: 0, mean: NaN, edge: NaN, hit: NaN, stop: NaN, early: NaN, rr: NaN, rh: NaN, lo: NaN, hi: NaN, elo: NaN, ehi: NaN, nc: 0 };
+    const R = new Array(n), D = new Array(n), ed = [], edD = [];
+    let hit = 0, stop = 0, early = 0, tp2 = 0, rrS = 0, rhS = 0, rn = 0, sumR = 0;
+    for (let i = 0; i < n; i++) {
+        const r = sel[i];
+        R[i] = r[BC.R]; D[i] = Math.floor(r[BC.t] / 86400); sumR += R[i];
+        if (r[BC.hit]) hit++;
+        if (r[BC.ty] === BT_TYPE.STOP) stop++;
+        if (r[BC.ty] === BT_TYPE.TP2) tp2++;
+        if (r[BC.erl] && !r[BC.hit]) early++;
+        if (r[BC.rn] > 0) { rrS += r[BC.rr]; rhS += r[BC.rh]; rn++; ed.push(R[i] - r[BC.rr]); edD.push(D[i]); }
+    }
+    const b = withCI ? btBoot(R, D) : { mean: sumR / n, lo: NaN, hi: NaN, nc: 0 };
+    let e = { mean: NaN, lo: NaN, hi: NaN };
+    if (rn > 0) e = withCI ? btBoot(ed, edD, 800, 777) : { mean: ed.reduce((a, x) => a + x, 0) / rn, lo: NaN, hi: NaN };
+    return { n, mean: b.mean, lo: b.lo, hi: b.hi, nc: b.nc, hit: hit / n, stop: stop / n, early: early / n, tp2: tp2 / n, rr: rn ? rrS / rn : NaN, rh: rn ? rhS / rn : NaN, edge: e.mean, elo: e.lo, ehi: e.hi, ne: rn, sumR };
+}
+
+const btFr = (x, d = 2) => (x === undefined || x === null || Number.isNaN(x)) ? '—' : ((x >= 0 ? '+' : '') + x.toFixed(d));
+const btPc = (x, d = 0) => (x === undefined || x === null || Number.isNaN(x)) ? '—' : ((x * 100).toFixed(d) + '%');
+const btDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// ---------- Kasa simülasyonu: canlıdaki limitlerle (toplam/tek yön), sabit %5 marjin x10, bileşik ----------
+function btPortfolio(liveList, startBal) {
+    const L = liveList.slice().sort((a, b) => a.T - b.T || a.si - b.si);
+    const acc = [];
+    let skipped = 0;
+    const open = [];
+    for (const t of L) {
+        for (let i = open.length - 1; i >= 0; i--) if (open[i].end <= t.T) open.splice(i, 1);
+        let same = 0;
+        for (const o of open) if (o.dir === t.dir) same++;
+        if (open.length >= maxTotalActiveTrades || same >= maxSameSideTrades) { skipped++; continue; }
+        open.push({ end: t.end, dir: t.dir });
+        acc.push(t);
+    }
+    const tl = [];
+    acc.forEach((t, i) => { tl.push([t.T, 0, i, 0]); for (const e of t.evs) tl.push([e[0], 1, i, e[1]]); });
+    tl.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    let bal = startBal, peak = startBal, maxDD = 0, minBal = startBal;
+    const mgn = new Float64Array(acc.length);
+    const dayStart = new Map(), dayEnd = new Map();
+    for (const [t, kind, i, rc] of tl) {
+        if (kind === 0) { mgn[i] = bal >= 10 ? bal * FLAT_MARGIN_PCT / 100 : 0; continue; }
+        const day = Math.floor(t / 86400000);
+        if (!dayStart.has(day)) dayStart.set(day, bal);
+        bal += rc * mgn[i] * FLAT_LEVERAGE * acc[i].slPct / 100;
+        dayEnd.set(day, bal);
+        if (bal > peak) peak = bal;
+        const dd = (peak - bal) / peak;
+        if (dd > maxDD) maxDD = dd;
+        if (bal < minBal) minBal = bal;
+    }
+    let worstDay = 0;
+    for (const [d, s] of dayStart) { const ch = dayEnd.get(d) / s - 1; if (ch < worstDay) worstDay = ch; }
+    let sumR = 0;
+    for (const t of acc) sumR += t.R;
+    return { n: acc.length, skipped, final: bal, ret: bal / startBal - 1, maxDD, worstDay, sumR, minBal };
+}
+
+// ---------- Rapor ----------
+function btBuildReport(out, meta) {
+    const rows = out.rows;
+    const live = rows.filter(r => r[BC.live] === 1);
+    const S = btSummarize(live, true);
+    const days = Math.max(1, Math.round((meta.endMs - meta.evalStart) / 86400000));
+    const lines1 = [];
+    lines1.push(`📊 <b>BACKTEST RAPORU</b>`);
+    lines1.push(`📅 ${btDate(meta.evalStart)} → ${btDate(meta.endMs)} (${meta.months} ay) | Veri: ${meta.okCount}/${meta.totalCount} coin | Kaynak: ${Object.keys(meta.srcOk).map(s => `${s} ${meta.srcOk[s]}`).join(', ') || '—'}`);
+    if (meta.missing.length) lines1.push(`⚠️ Verisi alınamayan: ${btEsc(meta.missing.slice(0, 12).join(', '))}${meta.missing.length > 12 ? ` (+${meta.missing.length - 12})` : ''}`);
+    if (meta.timedOut) lines1.push(`⏱️ Süre sınırı doldu, sadece ${meta.okCount} coin işlendi.`);
+    lines1.push(`⏱ Süre: ${Math.round(meta.elapsedMs / 60000)} dk | Toplam kayıtlı tetik: ${rows.length} (canlı kurallara uyan: ${live.length})`);
+    lines1.push('');
+    lines1.push(`<b>1) CANLI KURALLARA UYAN SİNYALLER</b> <i>(limit yok, her sinyal bağımsız)</i>`);
+    if (S.n === 0) {
+        lines1.push(`Hiç sinyal üretilmedi (veri yetersiz olabilir).`);
+    } else {
+        lines1.push(`• Sayı: <b>${S.n}</b> (günde ~${(S.n / days).toFixed(1)}) | farklı gün: ${S.nc}`);
+        lines1.push(`• Ortalama: <b>${btFr(S.mean, 3)}R</b>  [%95 aralık: ${btFr(S.lo, 3)} ; ${btFr(S.hi, 3)}]`);
+        lines1.push(`• TP1'e ulaşan: ${btPc(S.hit)} | Stop: ${btPc(S.stop)} | Erken başabaş: ${btPc(S.early)} | TP2: ${btPc(S.tp2)}`);
+        if (S.ne > 0) {
+            lines1.push(`• Rastgele giriş (aynı coin/yön/stop/TP, sinyalden 6 saat–2.5 gün sonra rastgele zaman): ${btFr(S.rr, 3)}R | TP1: ${btPc(S.rh)}`);
+            lines1.push(`• <b>FARK (sinyal − rastgele): ${btFr(S.edge, 3)}R</b>  [%95: ${btFr(S.elo, 3)} ; ${btFr(S.ehi, 3)}]`);
+        }
+        let v;
+        if (S.ne === 0) v = `⚪ Rastgele karşılaştırma üretilemedi.`;
+        else if (S.elo > 0) v = `✅ Sinyaller bu veride rastgele girişten istatistiksel olarak daha iyi (aralığın alt ucu 0'ın üstünde).`;
+        else if (S.ehi < 0) v = `🔴 Sinyaller bu veride rastgele girişten daha KÖTÜ (aralığın üst ucu 0'ın altında).`;
+        else v = `⚪ Fark 0'dan ayırt edilemiyor: bu veriyle sinyalin rastgele girişten iyi olduğu söylenemez.`;
+        lines1.push(v);
+        if (S.hi < 0) lines1.push(`🔻 Ortalama R'nin aralığı tamamen negatif: maliyetler sonrası bu kurallar bu dönemde kaybettiriyor.`);
+        else if (S.lo > 0) lines1.push(`🟢 Ortalama R'nin aralığı tamamen pozitif: maliyetler sonrası bu dönemde kazandırıyor.`);
+    }
+
+    // --- dilimler
+    const tbl = [];
+    const hdr = `${'Dilim'.padEnd(17)}${'n'.padStart(6)}${'R'.padStart(8)}${'fark'.padStart(8)}${'TP1'.padStart(6)}`;
+    tbl.push(hdr);
+    const addLine = (label, sel) => {
+        if (!sel.length) return;
+        const s = btSummarize(sel, false);
+        tbl.push(`${label.padEnd(17)}${String(s.n).padStart(6)}${btFr(s.mean).padStart(8)}${btFr(s.edge).padStart(8)}${btPc(s.hit).padStart(6)}`);
+    };
+    addLine('Long', live.filter(r => r[BC.d] === 1));
+    addLine('Short', live.filter(r => r[BC.d] === -1));
+    addLine('MAJOR', live.filter(r => r[BC.g] === 0));
+    addLine('VOLATILE_ALT', live.filter(r => r[BC.g] === 2));
+    addLine('BTC 7g yatay', live.filter(r => r[BC.reg] === 0));
+    addLine('BTC 7g yükseliş', live.filter(r => r[BC.reg] === 1));
+    addLine('BTC 7g düşüş', live.filter(r => r[BC.reg] === 2));
+    addLine('ADX>=26 (güçlü)', live.filter(r => r[BC.str] === 1));
+    addLine('Süpürme (sweep)', live.filter(r => r[BC.sw] === 1));
+    addLine('Hacim >=1.25x', live.filter(r => r[BC.sp] === 1));
+    const monthMap = new Map();
+    for (const r of live) { const m = new Date(r[BC.t] * 1000).toISOString().slice(0, 7); if (!monthMap.has(m)) monthMap.set(m, []); monthMap.get(m).push(r); }
+    for (const m of Array.from(monthMap.keys()).sort()) addLine(m, monthMap.get(m));
+    const lines2 = [`<b>2) DİLİMLER</b> <i>(canlı kurallara uyanlar; fark = sinyal − rastgele, R cinsinden)</i>`, `<pre>${tbl.join('\n')}</pre>`];
+
+    // --- filtre değeri
+    const ft = [`${'Filtre kaldırılsaydı'.padEnd(21)}${'n'.padStart(6)}${'R'.padStart(8)}${'fark'.padStart(8)}`];
+    const addF = (label, sel) => {
+        if (!sel.length) return;
+        const s = btSummarize(sel, false);
+        ft.push(`${label.padEnd(21)}${String(s.n).padStart(6)}${btFr(s.mean).padStart(8)}${btFr(s.edge).padStart(8)}`);
+    };
+    const only = (bit) => rows.filter(r => r[BC.rej] === bit);
+    addF('Canlı (referans)', live);
+    addF('1H trend/momentum', only(16));
+    addF('4H mum baskısı', only(32));
+    addF('Testere (ADX düşük)', only(2));
+    addF('Ölü hacim', only(1));
+    addF('Göreli zayıflık (RS)', only(8));
+    addF('Kalite eşiği', only(64));
+    addF('Aşırı hacim >=2x', rows.filter(r => r[BC.rej] === 0 && r[BC.blk] === 1));
+    addF('MEME grubu', rows.filter(r => r[BC.rej] === 0 && r[BC.blk] === 2));
+    addF('Çok filtre elenen', rows.filter(r => r[BC.rej] !== 0 && (r[BC.rej] & (r[BC.rej] - 1)) !== 0));
+    const lines3 = [`<b>3) FİLTRE DEĞERİ</b> <i>(bir filtre tek başına eleseydi bu işlemler açılırdı; R'leri canlıdan iyiyse o filtre değer katmıyor demektir)</i>`, `<pre>${ft.join('\n')}</pre>`];
+
+    // --- kasa simülasyonu
+    const P = btPortfolio(out.live, 1000);
+    const lines4 = [];
+    lines4.push(`<b>4) KASA SİMÜLASYONU</b> <i>(limit ${maxTotalActiveTrades}/${maxSameSideTrades}, işlem başı kasanın %${FLAT_MARGIN_PCT}'i x${FLAT_LEVERAGE}, bileşik, $1000 başlangıç)</i>`);
+    lines4.push(`• Açılan: ${P.n} işlem | limite takılan: ${P.skipped}`);
+    lines4.push(`• Son kasa: <b>$${P.final.toFixed(0)}</b> (${btFr(P.ret * 100, 1)}%) | En düşük: $${P.minBal.toFixed(0)}`);
+    lines4.push(`• En büyük düşüş: %${(P.maxDD * 100).toFixed(1)} | En kötü gün: %${(P.worstDay * 100).toFixed(1)} | Toplam R: ${btFr(P.sumR, 1)}`);
+    lines4.push('');
+    lines4.push(`<b>Sınırlar:</b> fonlama, uzun/kısa oranı, açık pozisyon ve BTC dominansı geçmişte yok (test edilmedi; kalite puanında uzun/kısa +1 varsayıldı). Çıkışlar 5 dk mumla simüle edilir: mum içi sıra kestirimi ve fitil algısı canlıdan farklı olabilir. Giriş = sinyal mumunun kapanışı.`);
+    return { parts: [lines1.join('\n'), lines2.join('\n'), lines3.join('\n'), lines4.join('\n')], S, P };
+}
+
+// ---------- Telegram: ilerleme mesajı ve ikili dosya gönderimi ----------
+async function btProgress(force) {
+    const now = Date.now();
+    if (!BTS.msgId) return;
+    if (!force && now - BTS.lastEdit < 25000) return;
+    BTS.lastEdit = now;
+    const el = Math.round((now - BTS.startedAt) / 1000);
+    const frac = BTS.total ? Math.min(1, BTS.done / BTS.total) : 0;
+    const filled = Math.round(frac * 12);
+    const bar = '█'.repeat(filled) + '░'.repeat(12 - filled);
+    const eta = (frac > 0.05 && frac < 1) ? ` | kalan ~${Math.max(1, Math.round(el * (1 - frac) / frac / 60))} dk` : '';
+    const text = `🧪 <b>BACKTEST ÇALIŞIYOR</b>\n${bar} ${BTS.done}/${BTS.total}\n📌 ${btEsc(BTS.phase)}\n⏱ ${Math.floor(el / 60)} dk ${el % 60} sn${eta}\n🧮 Bulunan tetik: ${BTS.found || 0}\n\n<i>Durdurmak için: /backtest iptal</i>`;
+    try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: BTS.msgId, text, parse_mode: 'HTML' }); } catch (e) {}
+}
+
+function btSendDocument(filename, buf, caption, mime) {
+    return new Promise((resolve) => {
+        const boundary = '----scalppro' + Date.now();
+        const field = (n, v) => `--${boundary}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+        let head = field('chat_id', CHAT_ID);
+        if (caption) head += field('caption', caption);
+        head += `--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="${filename}"\r\nContent-Type: ${mime}\r\n\r\n`;
+        const body = Buffer.concat([Buffer.from(head, 'utf8'), buf, Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')]);
+        const req = https.request({
+            hostname: 'api.telegram.org', port: 443, path: `/bot${TELEGRAM_TOKEN}/sendDocument`, method: 'POST',
+            headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length },
+            timeout: 120000
+        }, (res) => {
+            let data = '';
+            res.on('data', c => data += c);
+            res.on('end', () => { try { const j = JSON.parse(data); resolve(j && j.ok ? j.result : null); } catch (e) { resolve(null); } });
+        });
+        req.on('timeout', () => { req.destroy(); resolve(false); });
+        req.on('error', () => resolve(false));
+        req.write(body);
+        req.end();
+    });
+}
+
+// Bir coinin 5 dk ızgarasından 15m/1H/4H satırlarını ve işlem bağlamını (cx) kurar
+function btBuildCx(g, gridStart, nBars, btc, rEvalFrom) {
+    const nRows15 = Math.floor(nBars / 3);
+    const a15 = btAgg(g, 3, gridStart), a1 = btAgg(g, 12, gridStart), a4 = btAgg(g, 48, gridStart);
+    const rLast = Math.floor((g.last - (BT_HOLD_BARS - 1)) / 3) - 1;
+    return {
+        g, gridStart, btc, rows15: a15.rows, firstRow15: a15.firstRow, rows1h: a1.rows, first1h: a1.firstRow, rows4h: a4.rows, first4h: a4.firstRow,
+        cols15: btCols(a15.rows, nRows15), rEvalFrom, rEvalTo: rLast, rMinRandom: a15.firstRow + 1, rMaxRandom: rLast
+    };
+}
+
+// ---------- Ana akış ----------
+async function btRun(months, replyToId) {
+    BTS.running = true; BTS.cancel = false; BTS.timedOut = false; BTS.startedAt = Date.now(); BTS.lastEdit = 0;
+    BTS.phase = 'hazırlık'; BTS.done = 0; BTS.total = 0; BTS.found = 0;
+    BTS.srcOrder = ['bybit', 'binance', 'vision']; BTS.srcOk = {}; BTS.srcFail = {};
+    try {
+        const first = await sendTelegramMessage(`🧪 <b>BACKTEST BAŞLADI</b> (${months} ay, ${TARGET_COINS.length} coin)\nGeçmiş 5 dk mumları indirilip bot kuralları birebir çalıştırılacak ve rastgele girişlerle kıyaslanacak.\n⏳ Tahmini süre: sunucu hızına göre 10-60 dk (en fazla 90 dk). Bot bu sırada normal çalışmaya devam eder.\n\n<i>Durdurmak için: /backtest iptal</i>`, replyToId);
+        BTS.msgId = first && first.message_id ? first.message_id : null;
+
+        const endMs = Math.floor(Date.now() / BT_SLOT) * BT_SLOT;
+        const evalStart = endMs - months * 30 * 86400000;
+        const H4 = 4 * 3600000;
+        const gridStart = Math.floor((evalStart - BT_WARMUP_MS) / H4) * H4;
+        const nBars = Math.floor((endMs - gridStart) / BT_STEP);
+        const nRows15 = Math.floor(nBars / 3);
+        const rEvalFrom = Math.ceil((evalStart - gridStart) / BT_SLOT) - 1;
+
+        BTS.phase = 'BTC verisi indiriliyor (referans)';
+        BTS.total = TARGET_COINS.length + 1;
+        await btProgress(true);
+        const gb = await btFetchCoin('BTCUSDT', gridStart, nBars, endMs - BT_STEP);
+        if (BTS.cancel) return await btFinishCancelled();
+        if (!gb) throw new Error('BTC verisi indirilemedi (Bybit ve Binance erişilemiyor olabilir)');
+        if (gb.last < nBars - 400) throw new Error('BTC verisi eksik veya eski');
+        const btc = btBuildBtc(gb);
+        BTS.done = 1;
+
+        const out = { rows: [], live: [] };
+        const missing = [];
+        let okCount = 0, nextIdx = 0;
+        BTS.phase = 'coin verileri indiriliyor ve sinyaller hesaplanıyor';
+        const worker = async () => {
+            while (!BTS.cancel) {
+                const i = nextIdx++;
+                if (i >= TARGET_COINS.length) return;
+                const sym = TARGET_COINS[i];
+                try {
+                    const g = sym === 'BTCUSDT' ? gb : await btFetchCoin(sym, gridStart, nBars, endMs - BT_STEP);
+                    if (BTS.cancel && !BTS.timedOut) return;
+                    if (!g) {
+                        missing.push(sym.replace('USDT', ''));
+                    } else {
+                        const cx = btBuildCx(g, gridStart, nBars, btc, rEvalFrom);
+                        const grp = COIN_ASSIGNMENTS[sym] || 'VOLATILE_ALT';
+                        const before = out.rows.length;
+                        await btProcessCoin(cx, i, sym, grp, out);
+                        BTS.found += out.rows.length - before;
+                        okCount++;
+                    }
+                } catch (e) {
+                    console.error('Backtest coin hatası', sym, e && e.message);
+                    missing.push(sym.replace('USDT', '') + '(hata)');
+                }
+                BTS.done++;
+                await btProgress(false);
+                if (Date.now() - BTS.startedAt > BT_MAX_RUN_MS) { BTS.timedOut = true; BTS.cancel = true; }
+                await btYield();
+            }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        if (BTS.cancel && !BTS.timedOut) return await btFinishCancelled();
+
+        BTS.phase = 'rapor hazırlanıyor';
+        BTS.done = BTS.total;
+        await btProgress(true);
+        await btYield();
+        const meta = { months, evalStart, endMs, okCount, totalCount: TARGET_COINS.length, missing, srcOk: BTS.srcOk, timedOut: BTS.timedOut, elapsedMs: Date.now() - BTS.startedAt };
+        if (out.rows.length === 0) throw new Error('Hiç sinyal üretilemedi; veri alınamamış olabilir');
+        out.rows.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));   // coin bitiş sırasından bağımsız, tekrarlanabilir rapor/dosya
+        const rep = btBuildReport(out, meta);
+        for (const part of rep.parts) { await sendTelegramMessage(part, null, true); await sleep(400); }
+
+        const payload = { v: 'bt1', created: new Date().toISOString(), months, evalStart, endMs, syms: TARGET_COINS, cols: BT_COLS, types: BT_TYPE_NAMES, missing, rows: out.rows };
+        let buf = Buffer.from(JSON.stringify(payload), 'utf8');
+        let fname = `backtest_${months}ay_${btDate(endMs)}.json`;
+        let mime = 'application/json';
+        if (buf.length > 15 * 1024 * 1024) { buf = zlib.gzipSync(buf); fname += '.gz'; mime = 'application/gzip'; }
+        const sent = await btSendDocument(fname, buf, `📎 Backtest ham verisi (${out.rows.length} kayıt). Detaylı inceleme için bu dosyayı sohbete gönderin.`, mime);
+        if (!sent) await sendTelegramMessage(`⚠️ Backtest dosyası gönderilemedi (boyut: ${(buf.length / 1048576).toFixed(1)} MB). Rapor yine de yukarıda.`);
+        if (BTS.msgId) { try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: BTS.msgId, text: `✅ <b>BACKTEST TAMAMLANDI</b> (${Math.round((Date.now() - BTS.startedAt) / 60000)} dk). Rapor aşağıda.`, parse_mode: 'HTML' }); } catch (e) {} }
+    } catch (e) {
+        console.error('Backtest hatası:', e && e.message);
+        await sendTelegramMessage(`⚠️ <b>Backtest durdu:</b> ${btEsc(e && e.message ? e.message : 'bilinmeyen hata')}\nCanlı bot etkilenmedi. Tekrar denemek için /backtest yazın.`);
+    } finally {
+        BTS.running = false; BTS.cancel = false; BTS.msgId = null;
+    }
+}
+
+async function btFinishCancelled() {
+    if (BTS.msgId) { try { await telegramApiCall('editMessageText', { chat_id: CHAT_ID, message_id: BTS.msgId, text: `🛑 <b>BACKTEST İPTAL EDİLDİ.</b>`, parse_mode: 'HTML' }); } catch (e) {} }
+    await sendTelegramMessage(`🛑 Backtest iptal edildi.`);
+}
+
+// /backtest, /backtest 12, /backtest iptal, /backtest durum
+async function btHandleCommand(rawTxt, msgId) {
+    const parts = rawTxt.trim().split(/\s+/);
+    const arg = normalizeCommandText(parts[1] || '');
+    if (arg === 'iptal' || arg === 'dur' || arg === 'durdur') {
+        if (!BTS.running) return sendTelegramMessage(`ℹ️ Çalışan backtest yok.`, msgId);
+        BTS.cancel = true;
+        return sendTelegramMessage(`🛑 Backtest durduruluyor...`, msgId);
+    }
+    if (arg === 'durum') {
+        if (!BTS.running) return sendTelegramMessage(`ℹ️ Çalışan backtest yok. Başlatmak için: <b>/backtest</b>`, msgId);
+        BTS.lastEdit = 0;
+        return btProgress(true);
+    }
+    if (BTS.running) return sendTelegramMessage(`⏳ Backtest zaten çalışıyor (${BTS.done}/${BTS.total}). Durum: <b>/backtest durum</b> | Durdurmak: <b>/backtest iptal</b>`, msgId);
+    let months = parseInt(arg, 10);
+    if (!(months >= 1)) months = 6;
+    months = Math.min(12, months);
+    btRun(months, msgId).catch(e => console.error('btRun', e && e.message));   // beklemeden arka planda çalışır
 }
 
 // ==========================================
