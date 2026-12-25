@@ -173,6 +173,13 @@ let cloudMessageId = null;
 let cloudSyncTimer = null;
 let lastSavedAt = 0;
 let stateLoaded = false;
+let cloudBootStatus = 'unknown';   // ok | none | nocloud | corrupt | error  (açılışta sabitli hafıza mesajının okunma sonucu)
+let cloudWritesBlocked = false;    // hafıza okunamadıysa eski kasayı ezmemek için buluta hiçbir şey yazılmaz
+let cloudSyncFails = 0;            // üst üste başarısız bulut güncellemesi sayacı
+let freshSince = 0;                // örnek hafızasız (sıfırdan) açıldıysa açılış zamanı: geri yüklemede bu andan sonraki işlemler korunur
+let lspInitDeferred = false;       // hafıza çözülene kadar kâğıt üstü test başlatılmaz
+const CLOUD_RE = /\[CLOUD_STATE:([A-Za-z0-9+/=]+)\]/;
+const CLOUD_SECOND_LOOK_MS = 45000;
 let logBackupFileId = null;   // Telegram'a yedeklenen son sinyal kaydı dosyası
 let lsBackupFileId = null;    // Telegram'a yedeklenen kâğıt üstü test (/ls) kayıt dosyası
 
@@ -383,9 +390,9 @@ function loadWalletState() {
     } catch (e) {}
 }
 
-function scheduleCloudBackup() {
+function scheduleCloudBackup(delayMs = 1500) {
     if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
-    cloudSyncTimer = setTimeout(() => { syncStateToTelegramCloud(); }, 1500);
+    cloudSyncTimer = setTimeout(() => { syncStateToTelegramCloud(); }, delayMs);
 }
 
 function saveWalletState() {
@@ -793,8 +800,31 @@ async function sendTelegramMessage(text, replyToId = null, noSplit = false) {
 let syncRunning = false;
 let syncQueued = false;
 
-async function syncStateToTelegramCloud() {
-    if (syncRunning) { syncQueued = true; return; }
+// editMessageText yanıtını sınıflar: ok | gone (mesaj gerçekten yok) | transient (ağ, limit, geçici hata)
+function classifyCloudEdit(res) {
+    if (res && res.ok) return 'ok';
+    const d = (res && res.description) || '';
+    if (/not modified/i.test(d)) return 'ok';
+    if (res && res.error_code === 400 && /message to edit not found|message can't be edited|MESSAGE_ID_INVALID/i.test(d)) return 'gone';
+    return 'transient';
+}
+
+async function waitSyncIdle() {
+    for (let i = 0; i < 50 && syncRunning; i++) await sleep(100);
+}
+
+function cloudSyncRetry() {
+    cloudSyncFails++;
+    if (cloudSyncFails <= 8) scheduleCloudBackup(Math.min(60000, 3000 * Math.pow(2, cloudSyncFails - 1)));
+}
+
+async function syncStateToTelegramCloud(opts = {}) {
+    if (cloudWritesBlocked) return;
+    if (syncRunning) {
+        if (!opts.final) { syncQueued = true; return; }
+        for (let i = 0; i < 50 && syncRunning; i++) await sleep(100);
+        if (syncRunning) return;
+    }
     syncRunning = true;
     try {
         const code = encodeCloudState();
@@ -803,25 +833,40 @@ async function syncStateToTelegramCloud() {
         const cloudText = `☁️ <b>[SCALPPRO BULUT HAFIZA SİSTEMİ]</b>\n<i>Bu sabitlenmiş mesaj, bot güncellendiğinde açık işlemlerin ve kasanın silinmemesi için otomatik güncellenir.</i>\n\n💼 <b>Güncel Bileşik Kasa:</b> $${currentBal.toFixed(2)} | 📂 <b>Açık İşlem:</b> ${activeTrades.size}/${maxTotalActiveTrades} (Tek Yön: ${maxSameSideTrades})\n⏱ <b>Son Yedek:</b> ${getTurkishTimeString()}\n\n<pre>[CLOUD_STATE:${code}]</pre>`;
 
         if (cloudMessageId) {
-            const editRes = await telegramApiCall('editMessageText', {
-                chat_id: CHAT_ID,
-                message_id: cloudMessageId,
-                text: cloudText,
-                parse_mode: 'HTML'
-            });
-            if (editRes && editRes.ok) return;
-            if (editRes && editRes.description && /not modified/i.test(editRes.description)) return;
+            let kind = 'transient';
+            for (let attempt = 0; attempt < (opts.final ? 2 : 1); attempt++) {
+                const editRes = await telegramApiCall('editMessageText', {
+                    chat_id: CHAT_ID,
+                    message_id: cloudMessageId,
+                    text: cloudText,
+                    parse_mode: 'HTML'
+                });
+                kind = classifyCloudEdit(editRes);
+                if (kind !== 'transient') break;
+                if (attempt === 0 && opts.final) await sleep(1000);
+            }
+            if (kind === 'ok') { cloudSyncFails = 0; return; }
+            if (kind === 'transient') {
+                // Geçici hata: yeni mesaj AÇMA (sabitlenen hafızanın yerine başka bir durum geçmesin); biraz sonra yeniden dene
+                console.log(`☁️ Bulut hafıza güncellenemedi (geçici hata, deneme ${cloudSyncFails + 1})`);
+                if (!opts.final) cloudSyncRetry();
+                return;
+            }
+            console.log('☁️ Hafıza mesajı bulunamadı, yenisi oluşturuluyor');
         }
 
         const sentMsg = await sendTelegramMessage(cloudText, null, true);
         if (sentMsg && sentMsg.message_id) {
             cloudMessageId = sentMsg.message_id;
+            cloudSyncFails = 0;
             saveLocalFileOnly();
             await telegramApiCall('pinChatMessage', {
                 chat_id: CHAT_ID,
                 message_id: cloudMessageId,
                 disable_notification: true
             });
+        } else if (!opts.final) {
+            cloudSyncRetry();
         }
     } catch (e) {
     } finally {
@@ -833,27 +878,225 @@ async function syncStateToTelegramCloud() {
     }
 }
 
-async function restoreFromTelegramCloudOnStartup() {
-    try {
-        const chatRes = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getChat?chat_id=${encodeURIComponent(CHAT_ID)}`);
-        if (chatRes && chatRes.ok && chatRes.result && chatRes.result.pinned_message) {
-            const pinned = chatRes.result.pinned_message;
-            const txt = pinned.text || "";
-            const match = txt.match(/\[CLOUD_STATE:([A-Za-z0-9+/=]+)\]/);
-            if (match && match[1]) {
-                const parsed = parseCloudCode(match[1]);
-                if (parsed) {
-                    // Yerel dosya daha yeniyse onu koru, değilse buluttan yükle
-                    if ((parsed.t || 0) > lastSavedAt) {
-                        applyCloudObject(parsed);
-                        console.log(`☁️ Bulut Hafıza Geri Yüklendi! Açık İşlem: ${activeTrades.size}`);
-                    }
-                    cloudMessageId = pinned.message_id;
-                }
+// Sabitlenmiş mesajı okur; geçici hatalarda yeniden dener.
+// Durum: ok (geçerli hafıza) | none (sabitli mesaj yok) | nocloud (sabitli mesaj hafıza değil) | corrupt (kod bozuk) | error (okunamadı)
+async function cloudReadPinned(maxAttempts = 1) {
+    const delays = [1500, 3000, 5000, 8000, 12000];
+    let lastErr = '';
+    for (let i = 0; i < maxAttempts; i++) {
+        try {
+            const r = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getChat?chat_id=${encodeURIComponent(CHAT_ID)}`, {}, 8000);
+            if (r && r.ok && r.result) {
+                const pinned = r.result.pinned_message || null;
+                if (!pinned) return { status: 'none' };
+                const m = String(pinned.text || '').match(CLOUD_RE);
+                if (!m) return { status: 'nocloud', pinned };
+                const parsed = parseCloudCode(m[1]);
+                if (!parsed) return { status: 'corrupt', pinned };
+                return { status: 'ok', pinned, parsed };
             }
+            lastErr = (r && r.description) || 'geçersiz yanıt';
+        } catch (e) {
+            lastErr = (e && e.message) || 'hata';
+        }
+        if (i < maxAttempts - 1) await sleep(delays[Math.min(i, delays.length - 1)]);
+    }
+    return { status: 'error', error: lastErr };
+}
+
+async function restoreFromTelegramCloudOnStartup() {
+    let r = await cloudReadPinned(6);                       // ~30 sn'ye kadar yeniden dener
+    if (r.status === 'error' && !stateLoaded) {             // Telegram yanıt vermiyor: kasayı sıfırlamamak için 3 dk sabırla dene
+        const until = Date.now() + 180000;
+        while (r.status === 'error' && Date.now() < until) {
+            await sleep(15000);
+            r = await cloudReadPinned(1);
+        }
+    }
+    if ((r.status === 'none' || r.status === 'nocloud' || r.status === 'corrupt') && !stateLoaded) {
+        // Hafıza yok gibi görünüyor. Eski sürüm kapanırken son durumunu yeni bir mesaja yazmış olabilir: bir kez daha bak.
+        await sleep(CLOUD_SECOND_LOOK_MS);
+        const r2 = await cloudReadPinned(3);
+        if (r2.status === 'ok') r = r2;
+    }
+    cloudBootStatus = r.status;
+    if (r.status === 'ok') {
+        // Yerel dosya daha yeniyse onu koru, değilse buluttan yükle
+        if ((r.parsed.t || 0) > lastSavedAt) {
+            applyCloudObject(r.parsed);
+            console.log(`☁️ Bulut Hafıza Geri Yüklendi! Açık İşlem: ${activeTrades.size}`);
+        }
+        cloudMessageId = r.pinned.message_id;
+    } else if (!stateLoaded) {
+        freshSince = Date.now();
+        if (r.status === 'error') cloudWritesBlocked = true;
+    }
+    console.log(`☁️ Hafıza okuma sonucu: ${r.status}${r.error ? ' (' + r.error + ')' : ''}${cloudWritesBlocked ? ' | buluta yazma kilitli' : ''}`);
+    return stateLoaded;
+}
+
+// "Hafızasız açılma" penceresi: örnek hafızasız açıldıysa, geri yüklemede açılıştan sonraki işlemler korunur.
+function inFreshWindow(ms) { return freshSince > 0 && Date.now() - freshSince < ms; }
+
+// Yedeği çalışan örneğe uygular. Hafızasız açılmış örnekte açılıştan sonra oluşan işlemler yedeğin üstüne korunur.
+// opts.liveId verilirse o mesaj hafıza mesajı olarak benimsenir; verilmezse örneğin kendi mesajı korunur.
+function adoptCloudState(parsed, opts = {}) {
+    const merge = inFreshWindow(6 * 3600 * 1000);
+    const keepOpen = merge ? Array.from(activeTrades.entries()).filter(([, t]) => (t.time || 0) >= freshSince) : [];
+    const keepEvents = merge ? tradeHistory.filter(e => (e.time || 0) >= freshSince) : [];
+    const ownMsgId = cloudMessageId, ownLsf = lsBackupFileId;
+    applyCloudObject(parsed);
+    cloudMessageId = opts.liveId || ownMsgId || null;
+    if (lsp && ownLsf) lsBackupFileId = ownLsf;               // çalışan kâğıt üstü testin yedek kimliği korunur (aşağıda eski olan seçilir)
+    let keptTrades = 0;
+    for (const [sym, t] of keepOpen) {
+        if (!activeTrades.has(sym)) { activeTrades.set(sym, t); keptTrades++; }
+    }
+    if (keepEvents.length) tradeHistory = tradeHistory.concat(keepEvents);
+    saveLocalFileOnly();
+    return { keptTrades, keptEvents: keepEvents.length, cloudLsf: parsed.lsf || null, ownLsf };
+}
+
+// Kâğıt üstü test: hem çalışan hem yedekteki kayıt varsa DAHA ESKİ başlayan (uzun süredir süren) test korunur.
+async function reconcileLs(info) {
+    try {
+        if (!info || !info.cloudLsf || info.cloudLsf === info.ownLsf) return;
+        if (!lsp) return;                                      // henüz başlatılmadı: lspInit buluttaki kimlikten yükler
+        const j = await lspRestoreFromFileId(info.cloudLsf);
+        if (j && (j.startedAt || j.createdAt || Infinity) < (lsp.startedAt || lsp.createdAt || Infinity)) {
+            lsp = j; lsBackupFileId = info.cloudLsf; lspSaveLocal(); saveLocalFileOnly();
+            console.log('🧪 Kâğıt üstü test: daha eski kayıt yedekten geri yüklendi');
         }
     } catch (e) {}
-    return stateLoaded;
+}
+
+// getChat'in verdiği "sabitli mesaj" = sabitli mesajlar içinde EN SON GÖNDERİLEN (en büyük kimlik). Yeniden sabitlemek sırayı değiştirmez.
+// Bekçi: canlı hafıza mesajı bu işaretçi değilse düzeltir. Yeniden başlatmada geri yüklenecek mesaj bu olduğu için önemlidir.
+let cloudKeeperBusy = false;
+async function ensureCloudPin() {
+    if (!cloudMessageId || cloudWritesBlocked || cloudKeeperBusy) return;
+    cloudKeeperBusy = true;
+    try {
+        const r = await cloudReadPinned(1);
+        if (r.status === 'error') return;
+        const pid = r.pinned ? r.pinned.message_id : null;
+        if (pid === cloudMessageId) return;                    // canlı mesaj zaten işaretçi
+        if (r.status === 'ok' && inFreshWindow(30 * 60 * 1000)) {
+            // Bu örnek hafızasız açıldı ama sabitli listede geçerli bir hafıza var: onu benimse
+            const own = cloudMessageId;
+            const info = adoptCloudState(r.parsed, { liveId: pid });
+            await reconcileLs(info);
+            let added = 0;
+            try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
+            await syncStateToTelegramCloud();
+            if (own && own !== pid) await telegramApiCall('unpinChatMessage', { chat_id: CHAT_ID, message_id: own });
+            await sendTelegramMessage(`✅ <b>BULUT HAFIZA BULUNDU, KASA GERİ YÜKLENDİ!</b>\n💼 Kasa: <b>$${calculateCurrentBalance().toFixed(2)}</b> | 📂 Açık işlem: ${activeTrades.size}\n📝 Sinyal kaydı: +${added} (toplam ${signalLog.length})${(info.keptTrades || info.keptEvents) ? `\n🔸 Hafızasız çalışırken oluşan ${info.keptTrades} işlem / ${info.keptEvents} olay korundu.` : ''}`);
+            return;
+        }
+        if (pid === null || pid < cloudMessageId) {            // işaretçi eski ya da yok: canlı mesaj sabitlenince en yeni olur
+            const res = await telegramApiCall('pinChatMessage', { chat_id: CHAT_ID, message_id: cloudMessageId, disable_notification: true });
+            if (res && res.ok) { console.log('☁️ Hafıza mesajı yeniden sabitlendi'); return; }
+            if (res && res.error_code === 400 && /not found/i.test(res.description || '')) {
+                cloudMessageId = null;                         // hafıza mesajı silinmiş: yenisini oluştur ve sabitle
+                await syncStateToTelegramCloud();
+            }
+            return;
+        }
+        // Daha yeni bir sabitli mesaj canlı mesajı gölgeliyor (ör. başka bir mesaj sabitlenmiş): yeni hafıza mesajıyla işaretçiyi geri al
+        console.log('☁️ Sabitli liste başka bir mesajla gölgelenmiş, hafıza mesajı yenileniyor');
+        const old = cloudMessageId;
+        await waitSyncIdle();
+        cloudMessageId = null;
+        await syncStateToTelegramCloud();
+        if (cloudMessageId === null) cloudMessageId = old;     // oluşturulamadıysa eskisi kalsın
+        else await telegramApiCall('unpinChatMessage', { chat_id: CHAT_ID, message_id: old });
+    } catch (e) {
+    } finally {
+        cloudKeeperBusy = false;
+    }
+}
+
+// Hafıza açılışta okunamadıysa (kilitli mod): arka planda okumayı dener; okununca kasayı geri yükler.
+let cloudDegradedBusy = false;
+async function cloudDegradedTick() {
+    if (!cloudWritesBlocked || cloudDegradedBusy) return;
+    cloudDegradedBusy = true;
+    try {
+        const r = await cloudReadPinned(1);
+        if (r.status === 'error') return;
+        cloudBootStatus = r.status;
+        let note;
+        if (r.status === 'ok') {
+            const info = adoptCloudState(r.parsed, { liveId: r.pinned.message_id });
+            cloudWritesBlocked = false;
+            await reconcileLs(info);
+            let added = 0;
+            try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
+            await syncStateToTelegramCloud();
+            note = `✅ <b>BULUT HAFIZA OKUNDU, KASA GERİ YÜKLENDİ!</b>\n💼 Kasa: <b>$${calculateCurrentBalance().toFixed(2)}</b> | 📂 Açık işlem: ${activeTrades.size}\n📝 Sinyal kaydı: +${added} (toplam ${signalLog.length})${(info.keptTrades || info.keptEvents) ? `\n🔸 Hafıza okunamazken oluşan ${info.keptTrades} işlem / ${info.keptEvents} olay korundu.` : ''}`;
+        } else {
+            cloudWritesBlocked = false;
+            await syncStateToTelegramCloud();
+            note = `ℹ️ <b>Bulut hafıza okunabildi ama kayıtlı bir hafıza yok.</b> Kasa $${calculateCurrentBalance().toFixed(2)} ile devam ediyor. Eski bir kasanız varsa ☁️ [SCALPPRO BULUT HAFIZA SİSTEMİ] mesajına yanıt olarak <b>/yukle</b> yazın.`;
+        }
+        if (lspInitDeferred) {
+            lspInitDeferred = false;
+            try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
+        }
+        await sendTelegramMessage(note);
+    } catch (e) {
+    } finally {
+        cloudDegradedBusy = false;
+    }
+}
+
+// /yukle: ☁️ hafıza mesajına YANIT olarak (en kolayı), ya da kodla birlikte. Ham kod, [CLOUD_STATE:...] ya da bütün mesaj kabul edilir.
+async function handleRestoreCommand(rawTxt, message) {
+    const msgId = message.message_id;
+    const rest = rawTxt.replace(/^\S+\s*/, '');
+    let code = null, srcMsgId = null;
+    const mInline = rest.match(CLOUD_RE);
+    if (mInline) code = mInline[1];
+    else {
+        const tok = rest.split(/\s+/)[0];
+        if (tok && /^[A-Za-z0-9+/=]{40,}$/.test(tok)) code = tok;
+    }
+    const rep = message.reply_to_message;
+    if (!code && rep) {
+        const mRep = String(rep.text || rep.caption || '').match(CLOUD_RE);
+        if (mRep) { code = mRep[1]; srcMsgId = rep.message_id; }
+    }
+    if (!code) {
+        return sendTelegramMessage(`⚠️ <b>Yedek kodu bulunamadı.</b>\nKanalda ☁️ [SCALPPRO BULUT HAFIZA SİSTEMİ] başlıklı bir mesaja uzun basın, <b>Yanıtla</b> deyin ve sadece <b>/yukle</b> yazıp gönderin.`, msgId);
+    }
+    const parsed = parseCloudCode(code);
+    if (!parsed) return sendTelegramMessage(`⚠️ Geçersiz ya da bozuk yedek kodu. Başka bir ☁️ hafıza mesajına yanıt olarak <b>/yukle</b> yazmayı deneyin.`, msgId);
+
+    const info = adoptCloudState(parsed);
+    cloudWritesBlocked = false;
+    await reconcileLs(info);
+    let added = 0;
+    try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
+    // İşaretçiyi geri yüklenen duruma taşı: yeni hafıza mesajı (en yeni olur ve sabitlenir). Kaynak yedek mesajı olduğu gibi kalır.
+    await waitSyncIdle();
+    const oldLive = cloudMessageId;
+    cloudMessageId = null;
+    await syncStateToTelegramCloud();
+    const moved = cloudMessageId !== null;
+    if (moved) { if (oldLive && oldLive !== srcMsgId) await telegramApiCall('unpinChatMessage', { chat_id: CHAT_ID, message_id: oldLive }); }
+    else cloudMessageId = oldLive;
+    if (lspInitDeferred) {
+        lspInitDeferred = false;
+        try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
+    }
+    let msg = `✅ <b>YEDEK BAŞARIYLA GERİ YÜKLENDİ!</b>\n💼 Kasa: <b>$${calculateCurrentBalance().toFixed(2)}</b> | 📂 Açık işlem: ${activeTrades.size}\n📜 İşlem geçmişi: ${tradeHistory.length} olay\n📝 Sinyal kaydı: +${added} eklendi (toplam ${signalLog.length})`;
+    if (info.keptTrades || info.keptEvents) msg += `\n🔸 Yedekten bağımsız, açılıştan sonra oluşan ${info.keptTrades} işlem / ${info.keptEvents} olay korundu.`;
+    msg += moved ? `\n☁️ Yeni hafıza mesajı oluşturuldu ve sabitlendi; yedek mesajınız olduğu gibi duruyor.` : `\n⚠️ Hafıza mesajı şu an yazılamadı, birkaç dakika içinde otomatik yeniden denenecek.`;
+    return sendTelegramMessage(msg, msgId);
+}
+
+function cloudDebugState() {
+    return { cloudBootStatus, cloudWritesBlocked, cloudSyncFails, freshSince, cloudMessageId, lspInitDeferred, logBackupFileId, lsBackupFileId };
 }
 
 // ==========================================
@@ -2005,20 +2248,14 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yedek' || normTxt === '/yedek') {
+        if (cloudWritesBlocked) return sendTelegramMessage(`⚠️ Bulut hafıza okunamadığı için şu an buluta yazılmıyor (eski kasanızı ezmemek için). Hafıza okunabilir olunca otomatik düzelecek.`, msgId);
         await syncStateToTelegramCloud();
         const code = encodeCloudState();
         return sendTelegramMessage(`☁️ <b>BULUT YEDEK GÜNCELLENDİ!</b>\nSabitlenmiş mesaja otomatik kaydedildi.\n\nManuel Yedek Kodu:\n<code>/yukle ${code}</code>`, msgId, true);
     }
 
-    if (normTxt.startsWith('/yukle ') || normTxt.startsWith('yukle ')) {
-        const base64Part = rawTxt.split(/\s+/)[1];
-        const parsed = base64Part ? parseCloudCode(base64Part) : null;
-        if (parsed) {
-            applyCloudObject(parsed);
-            scheduleCloudBackup();
-            return sendTelegramMessage(`✅ <b>YEDEK BAŞARIYLA GERİ YÜKLENDİ!</b>\nAçık İşlem: ${activeTrades.size} | Güncel Kasa: $${calculateCurrentBalance().toFixed(2)}`, msgId);
-        }
-        return sendTelegramMessage(`⚠️ Geçersiz yedek kodu.`, msgId);
+    if (normTxt === '/yukle' || normTxt === 'yukle' || normTxt.startsWith('/yukle ') || normTxt.startsWith('yukle ')) {
+        return handleRestoreCommand(rawTxt, message);
     }
 
     if (normTxt.startsWith('/bakiye') || normTxt.startsWith('bakiye') || normTxt.startsWith('/kasaguncelle')) {
@@ -2042,7 +2279,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -4347,32 +4584,45 @@ async function gracefulShutdown(sig) {
         saveLocalFileOnly();
         lspSaveLocal();
         flushSignalLog();
-        await Promise.race([Promise.all([lspFlushBackup(), backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği').then(() => syncStateToTelegramCloud())]), sleep(9000)]);
+        await Promise.race([Promise.all([lspFlushBackup(), backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği').then(() => syncStateToTelegramCloud({ final: true }))]), sleep(9000)]);
     } catch (e) {}
     process.exit(0);
 }
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
-async function runLoop() {
-    if (TOKEN_MISSING) return;
+// Açılış dizisi: hafızayı oku, geri yükle, başlangıç mesajını gönder. (Döngüler runLoop içinde başlar.)
+async function bootSequence() {
     console.log("🚀 ScalpPro Quant V6 Pro Başlatılıyor...");
     await initTelegramOffset();
     const restored = await restoreFromTelegramCloudOnStartup();
     const logRestored = await restoreSignalLogFromFileId(logBackupFileId);
     if (logRestored > 0) console.log(`📝 Sinyal kaydı yedekten geri yüklendi: ${logRestored} kayıt`);
-    try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
-    setInterval(() => { lspTick().catch(() => {}); }, 60 * 1000);
+    if (cloudWritesBlocked) lspInitDeferred = true;          // hafıza çözülünce başlatılır
+    else { try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); } }
     const domInit = await checkDominanceCondition();
 
     if (restored) {
         const curBal = calculateCurrentBalance();
-        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> MEME grubu artık gerçek açılmıyor (sanal takipte). Her işlem için 5 dk'lık fiyat yolu kaydediliyor. Erken başabaş korumasında 'koruma olmasaydı' senaryosu sanal olarak izleniyor. Diğer ayarlar aynı.\n🧪 <b>Yenilik:</b> Kalabalık Tersleme kâğıt üstü testi eklendi (<b>/ls</b>): gerçek işlem açmaz, sanal kasayla izler. Canlı sinyal motoru, kasa ve açık işlemler değişmedi.`);
+        const emptyHint = (tradeHistory.length === 0 && activeTrades.size === 0 && (walletArchive.w + walletArchive.t2 + walletArchive.s) === 0) ? `\n\nℹ️ <b>Kasa geçmişi boş.</b> Eski bir kasanız varsa: ☁️ [SCALPPRO BULUT HAFIZA SİSTEMİ] başlıklı eski mesaja uzun basın → <b>Yanıtla</b> → sadece <b>/yukle</b> yazıp gönderin.` : '';
+        await sendTelegramMessage(`☁️🔄 <b>QUANT V6 PRO GÜNCELLENDİ!</b>\n\n📂 <b>Korunan Açık İşlem:</b> ${activeTrades.size} / ${maxTotalActiveTrades} adet (Tek Yön: ${maxSameSideTrades})\n💼 <b>Korunan Bileşik Kasa:</b> <b>$${curBal.toFixed(2)}</b>\n👑 <b>Canlı Dominans Filtresi:</b> ${domInit.badge}\n🛡️ <b>Yenilikler:</b> MEME grubu artık gerçek açılmıyor (sanal takipte). Her işlem için 5 dk'lık fiyat yolu kaydediliyor. Erken başabaş korumasında 'koruma olmasaydı' senaryosu sanal olarak izleniyor. Diğer ayarlar aynı.\n🧪 <b>Kâğıt üstü test:</b> Kalabalık Tersleme (<b>/ls</b>) gerçek işlem açmaz, sanal kasayla izler.\n☁️ <b>Hafıza güvencesi:</b> Açılışta hafıza okunamazsa kasa artık sıfırlanmaz, okuma yeniden denenir. Geri yükleme: ☁️ hafıza mesajına yanıt olarak <b>/yukle</b>.${emptyHint}`);
+    } else if (cloudWritesBlocked) {
+        await sendTelegramMessage(`⚠️ <b>BULUT HAFIZA OKUNAMADI!</b>\nTelegram'daki hafıza mesajına 3 dakika boyunca ulaşamadım. Eski kasanızı ezmemek için <b>buluta hiçbir şey yazmıyorum</b>; bot şimdilik boş kasayla çalışıyor.\n🔁 Hafıza okunabilir olunca kasayı <b>otomatik</b> geri yükleyip size haber vereceğim.\n🗂 Lütfen bu sırada kanaldan hiçbir mesajı silmeyin.`);
     } else {
         await syncStateToTelegramCloud();
-        await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE & MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş & Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.`);
+        const why = cloudBootStatus === 'nocloud' ? 'Sabitli mesaj bir hafıza mesajı değil.' : (cloudBootStatus === 'corrupt' ? 'Sabitli hafıza mesajı bozuk okundu.' : 'Sabitli hafıza mesajı yok.');
+        await sendTelegramMessage(`💎⚡ <b>QUANT V6 PRO: YÜKSEK WIN-RATE &amp; MAKRO DOMİNANS AKTİF!</b>\n\n1️⃣ <b>Erken Başabaş &amp; Hızlı TP1:</b> İşlemler TP1'e %70 yaklaştığında otomatik girişe çekilir.\n2️⃣ <b>Sıkı Trend Kalkanı:</b> 1H EMA50 + RSI ve 4H mum yönü onaylamadan ters işlem açılmaz.\n3️⃣ <b>Esnek Kalkan Limitleri:</b> Toplam <b>${maxTotalActiveTrades}</b> (Tek Yön: <b>${maxSameSideTrades}</b>) açık işlem sınırı aktif.\n\n⚠️ <b>Hafıza bulunamadı, kasa $1000 ile sıfırdan başladı.</b> ${why} (İlk kurulumsa bunu görmezden gelin.)\n🔁 Eski kasanız varsa: kanalda ☁️ [SCALPPRO BULUT HAFIZA SİSTEMİ] başlıklı eski bir mesaja uzun basın → <b>Yanıtla</b> → sadece <b>/yukle</b> yazıp gönderin. Sinyal kaydı için eski <b>sinyal_log_yedek.json</b> dosyasına <b>/logyukle</b> ile yanıt verin.`);
     }
+    return { restored };
+}
 
+async function runLoop() {
+    if (TOKEN_MISSING) return;
+    await bootSequence();
+    setInterval(() => { lspTick().catch(() => {}); }, 60 * 1000);
+    setInterval(() => { cloudDegradedTick().catch(() => {}); }, 60 * 1000);
+    setTimeout(() => { ensureCloudPin().catch(() => {}); }, 2 * 60 * 1000);
+    setInterval(() => { ensureCloudPin().catch(() => {}); }, 10 * 60 * 1000);
     setInterval(() => { autoBackupSignalLog().catch(() => {}); }, 30 * 60 * 1000);
     (async () => { while (true) { try { await pollTelegramUpdates(); } catch (e) {} await sleep(1200); } })();
     monitorLoop();
