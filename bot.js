@@ -2293,7 +2293,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• <b>/trend</b> : Günlük trend şeridi (SuperTrend) kâğıt üstü denemesi, gerçek işlem açmaz: <b>/trend acik</b>, <b>/trend rapor</b>, <b>/trend son</b>, <b>/trend dosya</b>, <b>/trend durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• <b>/trend</b> : Günlük trend şeridi (SuperTrend) kâğıt üstü denemesi, gerçek işlem açmaz: <b>/trend acik</b>, <b>/trend rapor</b>, <b>/trend son</b>, <b>/trend dosya</b>, <b>/trend durdur</b>. Herhangi bir coinin trend grafiği (resim): <b>/trend truth</b>, 4 saatlik: <b>/trend truth 4s</b>. Yeni AL/SAT girişinde özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -4598,6 +4598,7 @@ function lspDebugState() { return lsp; }
 // Muhasebe: her işlem kasanın 1/N'i (N = tarama listesindeki coin sayısı), kaldıraçsız, tek yön %0.07 maliyet, Bybit fonlama dahil;
 //  kâr/zarar kapanışta kasaya işlenir. Her hat için ayrı $1000 sanal kasa.
 //  - Emir VERMEZ, borsa anahtarı KULLANMAZ; yalnızca herkese açık mum ve fonlama verisini okur.
+//  - Özet gittikten sonra yeni girişlerin (en çok 3 coin) grafik resmi sessizce gönderilir; yalnız herkese açık mum verisi, kayda dokunmaz.
 //  - Canlı sinyal motoruna, kasaya ve açık işlemlere DOKUNMAZ.
 const TRD_FILE = path.join(DATA_DIR, 'trend_deneme.json');
 const TRD_DAY = 86400000;
@@ -4617,6 +4618,8 @@ const TRD_SCAN_BUDGET_MS = 8 * 60000;
 const TRD_BACKUP_EVERY_MS = 24 * 3600000;
 const TRD_LINES = ['D', 'H'];
 const TRD_LINE_NAME = { D: 'GÜNLÜK', H: '4S+GÜNLÜK' };
+const TRD_CHART_MAX = 3;                      // özetin ardından en fazla bu kadar coinin grafik resmi gönderilir (0 = kapalı)
+const TRD_LATE_MS = 30 * 60000;               // bundan eski dönüşler özette "gecikmeli" sayılır; onlara grafik gönderilmez
 let trd = null;                               // deneme durumu (kalıcı)
 let trdBusy = false;
 let trdTickLock = false;
@@ -4999,6 +5002,20 @@ function trdExitLine(e, now) {
     return s;
 }
 
+// Özetteki yeni girişlerden grafik resmi gönderilecek coinler: gecikmeli olmayan girişler; GÜNLÜK hat önce, sonra zaman ve coin adı sırası;
+// aynı coin için tek resim (günlük hat varsa günlük grafik). Gönderen ilk TRD_CHART_MAX tanesini alır.
+function trdChartPicks(applied, now) {
+    const opens = applied.filter(e => e.kind === 'open' && now - e.t <= TRD_LATE_MS);
+    opens.sort((a, b) => ((a.line === 'D' ? 0 : 1) - (b.line === 'D' ? 0 : 1)) || (a.t - b.t) || (a.sym < b.sym ? -1 : a.sym > b.sym ? 1 : 0));
+    const seen = new Set(), picks = [];
+    for (const e of opens) {
+        if (seen.has(e.sym)) continue;
+        seen.add(e.sym);
+        picks.push({ sym: e.sym, kind: e.line, d: e.d });
+    }
+    return picks;
+}
+
 function trdDigestText(applied, skips, tH, now) {
     const closeAt = new Map();
     for (const e of applied) if (e.kind === 'close') closeAt.set(`${e.line}|${e.sym}|${e.t}`, e);
@@ -5015,6 +5032,7 @@ function trdDigestText(applied, skips, tH, now) {
     const late = rows.some(r => now - r.t > 30 * 60000);
     let txt = `📈 <b>TREND DENEMESİ</b> · ${lspDate(tH + TRD_H4)} kapanışı (TR)\n<i>Kâğıt üstü: gerçek işlem açılmaz.</i>\n\n` + rows.map(r => r.text).join('\n');
     if (skips > 0) txt += `\n\nℹ️ ${skips} dönüş günlük trende ters olduğu için 4S+GÜNLÜK hattında alınmadı.`;
+    if (TRD_CHART_MAX > 0 && trdChartPicks(applied, now).length > TRD_CHART_MAX) txt += `\n\n📷 En fazla ${TRD_CHART_MAX} coin için grafik resmi gönderilir; diğerlerinin grafiği için <b>/trend coin</b> yazın (ör. <b>/trend btc</b>).`;
     if (late) txt += `\n<i>⏱ Bot kapalıyken ya da veri gecikince kaçırılan dönüşler de dahildir.</i>`;
     return txt;
 }
@@ -5134,6 +5152,11 @@ async function trdScan(now, coins, tD, tH, universeN) {
     trdSaveLocal();
     const txt = trdDigestText(applied, skips, tH, now);
     if (txt) await trdQueue(txt);
+    // özet gittiyse (kuyrukta bekleyen yoksa): yeni girişlerin grafik resimleri; arka planda gider, tarama ve özet bundan etkilenmez
+    if (txt && TRD_CHART_MAX > 0 && trd === st && !st.outbox.length) {
+        const picks = trdChartPicks(applied, now).slice(0, TRD_CHART_MAX);
+        if (picks.length) chtAutoSchedule(picks);
+    }
     if (systemic) {
         trdRetryAt = now + 5 * 60000;
         if (now - trdLastWarnAt > 2 * 3600000) {
@@ -5317,7 +5340,13 @@ async function trdHandleCommand(rawTxt, msgId) {
             trdBackupToTelegram('💾 Trend denemesi yedeği (sıfırlandı)').catch(() => {});
             return sendTelegramMessage(`🗑 Trend denemesi kaydı silindi. Yeni deneme için: <b>/trend baslat</b>`, msgId);
         }
-        return sendTelegramMessage(`📈 <b>TREND DENEMESİ (kâğıt üstü) KOMUTLARI</b>\n• <b>/trend</b> : durum ve sanal kasalar\n• <b>/trend acik</b> : açık pozisyonlar\n• <b>/trend rapor</b> : istatistik ve geri test referansı\n• <b>/trend son</b> : son kapanan işlemler\n• <b>/trend dosya</b> : kaydı dosya olarak gönderir\n• <b>/trend durdur</b> / <b>/trend baslat</b> : duraklat / devam\n• <b>/trend sifirla evet</b> : tüm kaydı siler\n\n<i>Gerçek işlem açmaz, borsa anahtarı kullanmaz; canlı sinyal sistemine dokunmaz.</i>`, msgId);
+        if (sub !== 'yardim' && sub !== 'help' && sub !== 'komutlar') {                  // başka bir kelime: coin adı olabilir -> grafik
+            const gTok = (sub === 'grafik' || sub === 'chart') ? parts[2] : sub;
+            const gTf = (sub === 'grafik' || sub === 'chart') ? parts[3] : parts[2];
+            const gBase = chtCoinToken(gTok);
+            if (gBase) return chtCommand(gBase, gTf, msgId);
+        }
+        return sendTelegramMessage(`📈 <b>TREND DENEMESİ (kâğıt üstü) KOMUTLARI</b>\n• <b>/trend</b> : durum ve sanal kasalar\n• <b>/trend acik</b> : açık pozisyonlar\n• <b>/trend rapor</b> : istatistik ve geri test referansı\n• <b>/trend son</b> : son kapanan işlemler\n• <b>/trend dosya</b> : kaydı dosya olarak gönderir\n• <b>/trend durdur</b> / <b>/trend baslat</b> : duraklat / devam\n• <b>/trend sifirla evet</b> : tüm kaydı siler\n• <b>/trend truth</b> : istediğiniz coinin trend grafiği (resim). Coin adını değiştirin; 4 saatlik için: <b>/trend truth 4s</b>\n• Yeni AL/SAT girişi olunca özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n\n<i>Gerçek işlem açmaz, borsa anahtarı kullanmaz; canlı sinyal sistemine dokunmaz.</i>`, msgId);
     } catch (e) {
         console.error('Trend komut hatası:', e && e.message);
         return sendTelegramMessage(`⚠️ Komut işlenirken hata oluştu, tekrar deneyin.`, msgId).catch(() => {});
@@ -5325,6 +5354,1221 @@ async function trdHandleCommand(rawTxt, msgId) {
 }
 
 function trdDebugState() { return trd; }
+
+// ==========================================
+// 14. GRAFİK RESMİ (/trend coin): bağımlılıksız PNG çizici
+// ==========================================
+// TradingView'e benzeyen koyu grafik: mumlar, SuperTrend şeridi, AL/SAT etiketleri, EMA200 ve Stokastik RSI paneli.
+// Yalnız Node'un kendi zlib'i kullanılır; dış paket yok. Yazı: gömülü harf atlası (Inter yazı tipi, SIL OFL lisansı).
+// Saf çizim: ağ ve dosya kullanmaz; aynı girdi her zaman aynı resmi verir (test edilebilir).
+const CHT_FONT_B64 = [
+    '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'
+].join('');
+const CHT_W = 1280, CHT_H = 800;
+const CHT_MON = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+const CHT_COL = {
+    bg: '#0e1013', grid: '#1b1f25', gridV: '#15181d', axis: '#2b3038', txt: '#e7e9ec', dim: '#8d949e', dark: '#0b0d10',
+    up: '#3ddc97', dn: '#ef5350', ema: '#b388ff', k: '#4c9aff', d: '#ff8a3d'
+};
+let chtFontCache = null;
+
+function chtFonts() {
+    if (chtFontCache) return chtFontCache;
+    const raw = zlib.inflateSync(Buffer.from(CHT_FONT_B64, 'base64'));
+    const jl = raw.readUInt32BE(0);
+    chtFontCache = { meta: JSON.parse(raw.subarray(4, 4 + jl).toString('utf8')), blob: raw.subarray(4 + jl) };
+    return chtFontCache;
+}
+
+// ---------- Tuval ve çizim araçları (RGB, 8 bit) ----------
+function chtHex(s) { const n = parseInt(s.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+function chtCanvas(w, h, bg) {
+    const buf = new Uint8Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) { buf[i * 3] = bg[0]; buf[i * 3 + 1] = bg[1]; buf[i * 3 + 2] = bg[2]; }
+    return { w, h, buf };
+}
+
+function chtPut(cv, x, y, col, a) {
+    if (x < 0 || y < 0 || x >= cv.w || y >= cv.h || !(a > 0)) return;
+    const i = (y * cv.w + x) * 3, b = cv.buf;
+    if (a >= 1) { b[i] = col[0]; b[i + 1] = col[1]; b[i + 2] = col[2]; return; }
+    b[i] = Math.round(b[i] + (col[0] - b[i]) * a);
+    b[i + 1] = Math.round(b[i + 1] + (col[1] - b[i + 1]) * a);
+    b[i + 2] = Math.round(b[i + 2] + (col[2] - b[i + 2]) * a);
+}
+
+// Dikdörtgen (kesirli koordinat: kenar pikselleri oransal karışır)
+function chtRect(cv, x0, y0, x1, y1, col, alpha = 1) {
+    if (x1 < x0) { const t = x0; x0 = x1; x1 = t; }
+    if (y1 < y0) { const t = y0; y0 = y1; y1 = t; }
+    const ix0 = Math.max(0, Math.floor(x0)), ix1 = Math.min(cv.w, Math.ceil(x1));
+    const iy0 = Math.max(0, Math.floor(y0)), iy1 = Math.min(cv.h, Math.ceil(y1));
+    for (let y = iy0; y < iy1; y++) {
+        const cy = Math.min(y + 1, y1) - Math.max(y, y0);
+        if (!(cy > 0)) continue;
+        for (let x = ix0; x < ix1; x++) {
+            const cx = Math.min(x + 1, x1) - Math.max(x, x0);
+            if (cx > 0) chtPut(cv, x, y, col, alpha * cx * cy);
+        }
+    }
+}
+
+// Kalınlıklı, kenarı yumuşatılmış çizgi (parçaya uzaklığa göre kapsama)
+function chtLine(cv, x0, y0, x1, y1, w, col, alpha = 1) {
+    if (![x0, y0, x1, y1].every(Number.isFinite)) return;
+    const r = w / 2, pad = r + 1;
+    const ax = Math.max(0, Math.floor(Math.min(x0, x1) - pad)), bx = Math.min(cv.w - 1, Math.ceil(Math.max(x0, x1) + pad));
+    const ay = Math.max(0, Math.floor(Math.min(y0, y1) - pad)), by = Math.min(cv.h - 1, Math.ceil(Math.max(y0, y1) + pad));
+    const dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+    for (let y = ay; y <= by; y++) {
+        for (let x = ax; x <= bx; x++) {
+            const px = x + 0.5, py = y + 0.5;
+            let t = len2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0;
+            t = t < 0 ? 0 : (t > 1 ? 1 : t);
+            const cov = r + 0.5 - Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+            if (cov > 0) chtPut(cv, x, y, col, alpha * (cov > 1 ? 1 : cov));
+        }
+    }
+}
+
+function chtDashH(cv, y, x0, x1, dash, gap, w, col, alpha = 1) {
+    for (let x = x0; x < x1; x += dash + gap) chtRect(cv, x, y - w / 2, Math.min(x + dash, x1), y + w / 2, col, alpha);
+}
+
+// Küçük dışbükey çokgen (ok uçları için): piksel başına 4x4 örnek
+function chtPoly(cv, pts, col, alpha = 1) {
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), n = pts.length;
+    const ax = Math.max(0, Math.floor(Math.min(...xs))), bx = Math.min(cv.w - 1, Math.ceil(Math.max(...xs)));
+    const ay = Math.max(0, Math.floor(Math.min(...ys))), by = Math.min(cv.h - 1, Math.ceil(Math.max(...ys)));
+    const inside = (px, py) => {
+        let s = 0;
+        for (let i = 0; i < n; i++) {
+            const a = pts[i], b = pts[(i + 1) % n];
+            const c = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+            if (c > 0) s |= 1; else if (c < 0) s |= 2;
+        }
+        return s !== 3;
+    };
+    for (let y = ay; y <= by; y++) {
+        for (let x = ax; x <= bx; x++) {
+            let cnt = 0;
+            for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(x + (sx + 0.5) / 4, y + (sy + 0.5) / 4)) cnt++;
+            if (cnt) chtPut(cv, x, y, col, alpha * cnt / 16);
+        }
+    }
+}
+
+// Yuvarlak köşeli dikdörtgen (işaretli uzaklık alanı ile yumuşak kenar)
+function chtRRect(cv, x0, y0, x1, y1, r, col, alpha = 1) {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = (x1 - x0) / 2, hh = (y1 - y0) / 2;
+    r = Math.min(r, hw, hh);
+    const ax = Math.max(0, Math.floor(x0) - 1), bx = Math.min(cv.w - 1, Math.ceil(x1) + 1);
+    const ay = Math.max(0, Math.floor(y0) - 1), by = Math.min(cv.h - 1, Math.ceil(y1) + 1);
+    for (let y = ay; y <= by; y++) {
+        for (let x = ax; x <= bx; x++) {
+            const qx = Math.abs(x + 0.5 - cx) - (hw - r), qy = Math.abs(y + 0.5 - cy) - (hh - r);
+            const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+            const cov = 0.5 - d;
+            if (cov > 0) chtPut(cv, x, y, col, alpha * (cov > 1 ? 1 : cov));
+        }
+    }
+}
+
+function chtTextWidth(str, font) {
+    const f = chtFonts().meta[font];
+    let w = 0;
+    for (const ch of String(str)) { const g = f.g[String(ch.codePointAt(0))] || f.g['63']; w += g ? g[0] / 16 : 0; }
+    return w;
+}
+
+// y = taban çizgisi; align: 'l' | 'r' | 'c'
+function chtText(cv, str, x, y, font, col, align = 'l', alpha = 1) {
+    const F = chtFonts(), f = F.meta[font];
+    const w = chtTextWidth(str, font);
+    let px = align === 'r' ? x - w : (align === 'c' ? x - w / 2 : x);
+    for (const ch of String(str)) {
+        const g = f.g[String(ch.codePointAt(0))] || f.g['63'];
+        if (!g) continue;
+        if (g[3] > 0) {
+            const gx = Math.round(px) + g[1], gy = Math.round(y) + g[2], off = g[5];
+            for (let j = 0; j < g[4]; j++) {
+                for (let i = 0; i < g[3]; i++) {
+                    const a = F.blob[off + j * g[3] + i];
+                    if (a) chtPut(cv, gx + i, gy + j, col, alpha * a / 255);
+                }
+            }
+        }
+        px += g[0] / 16;
+    }
+    return w;
+}
+
+// ---------- PNG kodlayıcı ----------
+const CHT_CRC = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; }
+    return t;
+})();
+function chtCrc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CHT_CRC[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function chtPngChunk(type, data) {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(chtCrc32(td), 0);
+    return Buffer.concat([len, td, crc]);
+}
+function chtEncodePng(cv) {
+    const w = cv.w, h = cv.h, bpp = 3, stride = w * bpp;
+    const raw = Buffer.alloc((stride + 1) * h);
+    const cand = [0, 1, 2, 3, 4].map(() => new Uint8Array(stride));
+    for (let y = 0; y < h; y++) {
+        const row = cv.buf.subarray(y * stride, (y + 1) * stride);
+        const prev = y > 0 ? cv.buf.subarray((y - 1) * stride, y * stride) : null;
+        let best = 0, bestSum = Infinity;
+        for (let f = 0; f < 5; f++) {
+            const out = cand[f];
+            let sum = 0;
+            for (let i = 0; i < stride; i++) {
+                const a = i >= bpp ? row[i - bpp] : 0, b = prev ? prev[i] : 0, c = (i >= bpp && prev) ? prev[i - bpp] : 0;
+                let pred;
+                if (f === 0) pred = 0;
+                else if (f === 1) pred = a;
+                else if (f === 2) pred = b;
+                else if (f === 3) pred = (a + b) >> 1;
+                else { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c); }
+                const v = (row[i] - pred) & 255;
+                out[i] = v; sum += v < 128 ? v : 256 - v;
+            }
+            if (sum < bestSum) { bestSum = sum; best = f; }
+        }
+        raw[y * (stride + 1)] = best;
+        raw.set(cand[best], y * (stride + 1) + 1);
+    }
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chtPngChunk('IHDR', ihdr), chtPngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chtPngChunk('IEND', Buffer.alloc(0))]);
+}
+
+// ---------- Göstergeler (grafik için seri halinde) ----------
+function chtEmaSeries(c, period) {
+    const n = c.length, out = new Float64Array(n).fill(NaN);
+    if (n < period) return out;
+    const k = 2 / (period + 1);
+    let s = 0;
+    for (let i = 0; i < period; i++) s += c[i];
+    let e = s / period;
+    out[period - 1] = e;
+    for (let i = period; i < n; i++) { e = c[i] * k + e * (1 - k); out[i] = e; }
+    return out;
+}
+
+// Stokastik RSI (botun calculateStochRSI'siyle aynı hesap; her çubuk için ayrı değer). K ve D: 0..100, tanımsızsa NaN.
+function chtStochSeries(c, period = 14, kS = 3, dS = 3) {
+    const n = c.length, K = new Float64Array(n).fill(NaN), D = new Float64Array(n).fill(NaN);
+    if (n < 2 * period + kS + dS - 2) return { k: K, d: D };
+    const rsi = new Float64Array(n).fill(NaN);
+    const toRsi = (g, l) => (l === 0 ? (g === 0 ? 50 : 100) : 100 - (100 / (1 + (g / l))));
+    let g = 0, l = 0;
+    for (let i = 1; i <= period; i++) { const ch = c[i] - c[i - 1]; if (ch > 0) g += ch; else l += -ch; }
+    let ag = g / period, al = l / period;
+    rsi[period] = toRsi(ag, al);
+    for (let i = period + 1; i < n; i++) {
+        const ch = c[i] - c[i - 1];
+        ag = (ag * (period - 1) + (ch > 0 ? ch : 0)) / period;
+        al = (al * (period - 1) + (ch < 0 ? -ch : 0)) / period;
+        rsi[i] = toRsi(ag, al);
+    }
+    const st = new Float64Array(n).fill(NaN);
+    for (let i = 2 * period - 1; i < n; i++) {
+        let lo = Infinity, hi = -Infinity;
+        for (let j = i - period + 1; j <= i; j++) { if (rsi[j] < lo) lo = rsi[j]; if (rsi[j] > hi) hi = rsi[j]; }
+        st[i] = hi === lo ? 50 : ((rsi[i] - lo) / (hi - lo)) * 100;
+    }
+    const k0 = 2 * period - 1 + kS - 1, d0 = k0 + dS - 1;
+    for (let i = k0; i < n; i++) { let s = 0; for (let j = i - kS + 1; j <= i; j++) s += st[j]; K[i] = s / kS; }
+    for (let i = d0; i < n; i++) { let s = 0; for (let j = i - dS + 1; j <= i; j++) s += K[j]; D[i] = s / dS; }
+    return { k: K, d: D };
+}
+
+// ---------- Eksen yardımcıları ----------
+function chtNiceStep(raw) {
+    const e = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / e;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
+}
+function chtTicks(lo, hi, maxN) {
+    const step = chtNiceStep((hi - lo) / Math.max(2, maxN - 1));
+    const out = [];
+    for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) out.push(Math.round(v / step) * step);
+    return { step, ticks: out, dec: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)) };
+}
+function chtFmtDefault(val) {
+    if (!val || isNaN(val)) return '0.00';
+    const ref = Math.abs(val);
+    return Number(val).toFixed(ref < 0.001 ? 7 : ref < 0.1 ? 6 : ref < 1 ? 5 : ref < 10 ? 4 : ref < 1000 ? 2 : 1);
+}
+
+// Etiket kutularının üst üste binmesini önler (y merkezleri; en az gap aralık)
+function chtSpread(items, gap, lo, hi) {
+    const a = items.slice().sort((p, q) => p.y - q.y);
+    for (let i = 1; i < a.length; i++) if (a[i].y - a[i - 1].y < gap) a[i].y = a[i - 1].y + gap;
+    if (a.length && a[a.length - 1].y > hi) {
+        a[a.length - 1].y = hi;
+        for (let i = a.length - 2; i >= 0; i--) if (a[i + 1].y - a[i].y < gap) a[i].y = a[i + 1].y - gap;
+    }
+    if (a.length && a[0].y < lo) a[0].y = lo;
+    return a;
+}
+
+// ---------- Ana çizim ----------
+// o: { name, tf, venue, bars:{t,o,h,l,c} (kapanmış), live:{t,o,h,l,c}|null, st:{dir,line}|null, ema:{name,arr}|null, stoch:{k,d}|null,
+//      step (ms), show, stamp, fmt, note }
+function chtRenderChart(o) {
+    const C = {}; for (const k of Object.keys(CHT_COL)) C[k] = chtHex(CHT_COL[k]);
+    const fmt = o.fmt || chtFmtDefault;
+    const cv = chtCanvas(CHT_W, CHT_H, C.bg);
+    const bars = o.bars, n = bars.t.length, live = o.live || null;
+    const px0 = 14, px1 = CHT_W - 112;
+    const mTop = 92, mBot = 520, sTop = 552, sBot = 706, tAxisY = 736, footY = 784;
+    const show = Math.max(1, Math.min(o.show || 90, n)), s0 = n - show;
+    const total = show + (live ? 1 : 0);
+    const slots = Math.max(total, 50) + 4;
+    const slotW = (px1 - px0) / slots;
+    const cxOf = (k) => px1 - slotW * (4 + (total - 1 - k) + 0.5);
+    const item = (k) => (k < show ? { t: bars.t[s0 + k], o: bars.o[s0 + k], h: bars.h[s0 + k], l: bars.l[s0 + k], c: bars.c[s0 + k] } : live);
+    const st = o.st || null, ema = o.ema && o.ema.arr ? o.ema.arr : null;
+    const runColOf = (d) => (d > 0 ? C.up : C.dn);
+
+    // --- fiyat aralığı: mumlar + (yakınsa) şerit ve EMA ---
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < total; k++) { const b = item(k); if (b.l < lo) lo = b.l; if (b.h > hi) hi = b.h; }
+    const r0 = (hi - lo) > 0 ? (hi - lo) : Math.max(hi * 0.02, 1e-9);
+    let eLo = lo, eHi = hi;
+    const extend = (v) => { if (Number.isFinite(v) && v >= lo - 0.35 * r0 && v <= hi + 0.35 * r0) { if (v < eLo) eLo = v; if (v > eHi) eHi = v; } };
+    for (let k = 0; k < show; k++) { if (st) extend(st.line[s0 + k]); if (ema) extend(ema[s0 + k]); }
+    const padV = (eHi - eLo) * 0.07 || r0 * 0.07;
+    lo = eLo - padV; hi = eHi + padV;
+    const yOf = (v) => mTop + (hi - v) / (hi - lo) * (mBot - mTop);
+    const inMain = (y) => y >= mTop - 40 && y <= mBot + 40;
+
+    // --- sağ eksen etiket kutuları (son fiyat, SuperTrend, EMA): önce konumlar, tik yazıları çarpışırsa atlanır ---
+    const lastB = item(total - 1), lastCol = lastB.c >= lastB.o ? C.up : C.dn;
+    const yLast = yOf(lastB.c), iLast = n - 1;
+    const axTags = [{ y: yLast, text: fmt(lastB.c), col: lastCol, id: 'last' }];
+    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) axTags.push({ y: yOf(st.line[iLast]), text: fmt(st.line[iLast]), col: runColOf(st.dir[iLast]), id: 'st' });
+    if (ema && Number.isFinite(ema[iLast]) && inMain(yOf(ema[iLast]))) axTags.push({ y: yOf(ema[iLast]), text: fmt(ema[iLast]), col: C.ema, id: 'ema' });
+    const axPlaced = chtSpread(axTags.filter(t => t.y >= mTop && t.y <= mBot).map(t => ({ ...t })), 28, mTop + 14, mBot - 14);
+
+    // --- ızgara ve sağ eksen (ana panel) ---
+    const tk = chtTicks(lo, hi, 9);
+    for (const v of tk.ticks) {
+        const y = yOf(v);
+        if (y < mTop + 6 || y > mBot - 6) continue;
+        chtRect(cv, px0, Math.round(y) - 0.5, px1, Math.round(y) + 0.5, C.grid, 1);
+        if (axPlaced.some(t => Math.abs(t.y - y) < 20)) continue;
+        chtText(cv, v.toFixed(tk.dec), px1 + 12, y + 6, 'r18', C.dim, 'l');
+    }
+    chtRect(cv, px0, mTop - 0.5, px1, mTop + 0.5, C.axis, 1);
+    chtRect(cv, px0, mBot - 0.5, px1, mBot + 0.5, C.axis, 1);
+    chtRect(cv, px0, sTop - 0.5, px1, sTop + 0.5, C.axis, 1);
+    chtRect(cv, px0, sBot - 0.5, px1, sBot + 0.5, C.axis, 1);
+    chtRect(cv, px1 - 0.5, mTop, px1 + 0.5, sBot, C.axis, 1);
+
+    // --- zaman ekseni etiketleri ve dikey ızgara ---
+    {
+        const perDay = o.step >= 86400000 ? 1 : Math.round(86400000 / o.step);
+        const dayPx = slotW * perDay, minGap = 66;
+        const stride = [1, 2, 5, 10, 15].find(s => s * dayPx >= minGap) || 15;
+        const cand = [];
+        for (let k = 0; k < total; k++) {
+            const q = new Date(item(k).t);
+            if (o.step < 86400000 && q.getUTCHours() !== 0) continue;
+            cand.push({ x: cxOf(k), day: q.getUTCDate(), mon: q.getUTCMonth() });
+        }
+        const labs = [];
+        for (const c of cand) if (c.day === 1) labs.push({ x: c.x, text: CHT_MON[c.mon], bold: true });
+        for (const c of cand) if (c.day !== 1 && (c.day - 1) % stride === 0 && !labs.some(p => Math.abs(p.x - c.x) < minGap)) labs.push({ x: c.x, text: String(c.day), mon: c.mon, bold: false });
+        const fits = (lb) => { const w = chtTextWidth(lb.text, lb.bold ? 'b18' : 'r18'); return lb.x - w / 2 >= px0 + 2 && lb.x + w / 2 <= px1 - 2; };
+        const vis = labs.filter(fits).sort((a, b) => a.x - b.x);
+        if (vis.length && !vis[0].bold) {                       // soldaki ilk gün etiketine ay eklenir (aksi halde '26' iki kez görünür)
+            const withMon = { x: vis[0].x, text: vis[0].text + ' ' + CHT_MON[vis[0].mon], bold: false };
+            if (fits(withMon)) vis[0].text = withMon.text;
+        }
+        for (const lb of vis) {
+            const w = chtTextWidth(lb.text, lb.bold ? 'b18' : 'r18');
+            chtRect(cv, Math.round(lb.x) - 0.5, mTop + 1, Math.round(lb.x) + 0.5, sBot - 1, C.gridV, 1);
+            chtText(cv, lb.text, lb.x, tAxisY, lb.bold ? 'b18' : 'r18', lb.bold ? C.txt : C.dim, 'c');
+        }
+    }
+
+    // --- SuperTrend şeridi (çizgi ile gövde ortası arası dolgu), mumlardan önce ---
+    if (st) {
+        for (let k = 1; k < show; k++) {
+            const i = s0 + k, j = i - 1;
+            const d = st.dir[i];
+            if (!d || st.dir[j] !== d || !Number.isFinite(st.line[i]) || !Number.isFinite(st.line[j])) continue;
+            const x0 = cxOf(k - 1), x1 = cxOf(k);
+            const yl0 = yOf(st.line[j]), yl1 = yOf(st.line[i]);
+            const ym0 = yOf((bars.o[j] + bars.c[j]) / 2), ym1 = yOf((bars.o[i] + bars.c[i]) / 2);
+            for (let x = Math.ceil(x0 - 0.5); x < Math.ceil(x1 - 0.5); x++) {
+                const t = Math.min(1, Math.max(0, (x + 0.5 - x0) / (x1 - x0)));
+                const ya = yl0 + (yl1 - yl0) * t, yb = ym0 + (ym1 - ym0) * t;
+                const top = Math.max(mTop + 1, Math.min(ya, yb)), bot = Math.min(mBot - 1, Math.max(ya, yb));
+                if (bot > top) chtRect(cv, x, top, x + 1, bot, runColOf(d), 0.2);
+            }
+        }
+    }
+
+    // --- EMA ---
+    if (ema) {
+        for (let k = 1; k < show; k++) {
+            const i = s0 + k, j = i - 1;
+            if (!Number.isFinite(ema[i]) || !Number.isFinite(ema[j])) continue;
+            const ya = yOf(ema[j]), yb = yOf(ema[i]);
+            if (!inMain(ya) && !inMain(yb)) continue;
+            chtLine(cv, cxOf(k - 1), ya, cxOf(k), yb, 3, C.ema, 0.95);
+        }
+    }
+
+    // --- mumlar ---
+    const wickW = slotW >= 11 ? 2 : 1;
+    let bw = Math.max(3, Math.round(slotW * 0.66));
+    if ((bw % 2 === 0) !== (wickW === 2)) bw += 1;
+    for (let k = 0; k < total; k++) {
+        const b = item(k), cx = cxOf(k);
+        const col = b.c >= b.o ? C.up : C.dn;
+        const yh = yOf(b.h), yl = yOf(b.l), yo = yOf(b.o), yc = yOf(b.c);
+        let yt = Math.min(yo, yc), yb = Math.max(yo, yc);
+        if (yb - yt < 2) { const m = (yt + yb) / 2; yt = m - 1; yb = m + 1; }
+        const wx = Math.round(cx - wickW / 2), bx = Math.round(cx - bw / 2);
+        const isLive = (k >= show);
+        chtRect(cv, wx, Math.round(yh), wx + wickW, Math.round(yl), col, 1);
+        if (!isLive) chtRect(cv, bx, Math.round(yt), bx + bw, Math.round(yb), col, 1);
+        else {                                                   // canlı (kapanmamış) mum: içi boş
+            chtRect(cv, bx, Math.round(yt), bx + bw, Math.round(yb), col, 1);
+            if (yb - yt > 5 && bw > 5) chtRect(cv, bx + 2, Math.round(yt) + 2, bx + bw - 2, Math.round(yb) - 2, C.bg, 1);
+        }
+    }
+
+    // --- SuperTrend çizgisi ---
+    const tags = [];
+    if (st) {
+        for (let k = 1; k < show; k++) {
+            const i = s0 + k, j = i - 1;
+            const d = st.dir[i];
+            if (!d || !Number.isFinite(st.line[i])) continue;
+            if (st.dir[j] === d && Number.isFinite(st.line[j])) {
+                const ya = yOf(st.line[j]), yb = yOf(st.line[i]);
+                if (inMain(ya) || inMain(yb)) chtLine(cv, cxOf(k - 1), ya, cxOf(k), yb, 2.6, runColOf(d), 1);
+            }
+        }
+        // dönüş etiketleri (AL / SAT): her dönüşte, görünen aralıkta
+        for (let k = 0; k < show; k++) {
+            const i = s0 + k;
+            if (i < 1) continue;
+            const d = st.dir[i], p = st.dir[i - 1];
+            if (!d || !p || d === p || !Number.isFinite(st.line[i])) continue;
+            const ty = yOf(st.line[i]);
+            if (ty < mTop - 4 || ty > mBot + 4) continue;                      // çizgi bu çubukta panelin dışında: etiket koyma
+            tags.push({ k, d, y: ty });
+        }
+        const placed = [];
+        for (const tg of tags) {
+            const text = tg.d > 0 ? 'AL' : 'SAT';
+            const w = chtTextWidth(text, 'b18') + 20, h = 28, cx = cxOf(tg.k);
+            let ty0 = tg.d > 0 ? tg.y + 11 : tg.y - 11 - h;
+            if (ty0 < mTop + 4) ty0 = mTop + 4;
+            if (ty0 + h > mBot - 4) ty0 = mBot - 4 - h;
+            let rx0 = cx - w / 2;
+            if (rx0 < px0 + 2) rx0 = px0 + 2;
+            if (rx0 + w > px1 - 2) rx0 = px1 - 2 - w;
+            const rx1 = rx0 + w, pcx = Math.min(Math.max(cx, rx0 + 9), rx1 - 9);
+            if (placed.some(q => rx0 < q.x1 + 4 && rx1 > q.x0 - 4 && ty0 < q.y1 + 4 && ty0 + h > q.y0 - 4)) continue;
+            placed.push({ x0: rx0, x1: rx1, y0: ty0, y1: ty0 + h });
+            const col = runColOf(tg.d);
+            if (tg.d > 0) chtPoly(cv, [[pcx - 6, ty0 + 0.5], [pcx + 6, ty0 + 0.5], [cx, ty0 - 7]], col, 1);
+            else chtPoly(cv, [[pcx - 6, ty0 + h - 0.5], [pcx + 6, ty0 + h - 0.5], [cx, ty0 + h + 7]], col, 1);
+            chtRRect(cv, rx0, ty0, rx1, ty0 + h, 7, col, 1);
+            chtText(cv, text, (rx0 + rx1) / 2, ty0 + 20, 'b18', C.dark, 'c');
+        }
+    }
+
+    // --- son fiyat çizgisi ve sağ eksen etiketleri (son fiyat dolu kutu; SuperTrend ve EMA değerleri içi boş kutu) ---
+    chtDashH(cv, yLast, cxOf(total - 1) + 4, px1, 4, 4, 1.2, lastCol, 0.8);
+    for (const t of axPlaced) {
+        const bx0 = px1 + 3, bx1 = CHT_W - 4;
+        if (t.id === 'last') {
+            chtRRect(cv, bx0, t.y - 14, bx1, t.y + 14, 5, t.col, 1);
+            chtText(cv, t.text, (bx0 + bx1) / 2, t.y + 6, 'b18', C.dark, 'c');
+        } else {
+            chtRRect(cv, bx0, t.y - 14, bx1, t.y + 14, 5, t.col, 1);
+            chtRRect(cv, bx0 + 2, t.y - 12, bx1 - 2, t.y + 12, 3, C.bg, 1);
+            chtText(cv, t.text, (bx0 + bx1) / 2, t.y + 6, 'b18', t.col, 'c');
+        }
+    }
+    // fiyat aralığı dışında kalan şerit için küçük bilgi oku
+    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) {
+        const yl = yOf(st.line[iLast]);
+        if (yl < mTop || yl > mBot) {
+            const up = yl < mTop;
+            chtText(cv, (up ? '▲ ' : '▼ ') + 'çizgi ' + fmt(st.line[iLast]), px1 - 10, up ? mTop + 24 : mBot - 12, 'b18', runColOf(st.dir[iLast]), 'r');
+        }
+    }
+
+    // --- Stokastik RSI paneli ---
+    {
+        const sy = (v) => sBot - 10 - (v / 100) * (sBot - sTop - 20);
+        chtRect(cv, px0, sy(80), px1, sy(20), C.k, 0.06);
+        chtDashH(cv, sy(80), px0, px1, 5, 5, 1, C.axis, 1);
+        chtDashH(cv, sy(20), px0, px1, 5, 5, 1, C.axis, 1);
+        chtDashH(cv, sy(50), px0, px1, 2, 6, 1, C.grid, 1);
+        const sk = o.stoch ? o.stoch.k : null, sd = o.stoch ? o.stoch.d : null;
+        const kv = sk ? sk[n - 1] : NaN, dv = sd ? sd[n - 1] : NaN;
+        const sTags = (Number.isFinite(kv) && Number.isFinite(dv))
+            ? chtSpread([{ y: sy(kv), text: kv.toFixed(1), col: C.k }, { y: sy(dv), text: dv.toFixed(1), col: C.d }], 28, sTop + 14, sBot - 14) : [];
+        for (const v of [80, 50, 20]) if (!sTags.some(t => Math.abs(t.y - sy(v)) < 20)) chtText(cv, String(v), px1 + 12, sy(v) + 6, 'r18', C.dim, 'l');
+        let has = false;
+        if (sk && sd) {
+            for (let k = 1; k < show; k++) {
+                const i = s0 + k, j = i - 1;
+                if (Number.isFinite(sd[i]) && Number.isFinite(sd[j])) chtLine(cv, cxOf(k - 1), sy(sd[j]), cxOf(k), sy(sd[i]), 2.2, C.d, 1);
+                if (Number.isFinite(sk[i]) && Number.isFinite(sk[j])) { chtLine(cv, cxOf(k - 1), sy(sk[j]), cxOf(k), sy(sk[i]), 2.2, C.k, 1); has = true; }
+            }
+        }
+        let lx = px0 + 10;
+        const stLab = 'Stoch RSI (14, 3, 3)', kTxt = 'K ' + kv.toFixed(1), dTxt = 'D ' + dv.toFixed(1);
+        const hasKD = Number.isFinite(kv) && Number.isFinite(dv);
+        const labW = chtTextWidth(stLab, 'r18') + (hasKD ? 14 + chtTextWidth(kTxt, 'b18') + 14 + chtTextWidth(dTxt, 'b18') : 0);
+        chtRect(cv, px0 + 3, sTop + 5, px0 + 10 + labW + 9, sTop + 34, C.bg, 0.88);
+        lx += chtText(cv, stLab, lx, sTop + 24, 'r18', C.dim, 'l') + 14;
+        if (hasKD) {
+            lx += chtText(cv, kTxt, lx, sTop + 24, 'b18', C.k, 'l') + 14;
+            chtText(cv, dTxt, lx, sTop + 24, 'b18', C.d, 'l');
+            for (const t of sTags) {
+                chtRRect(cv, px1 + 3, t.y - 14, CHT_W - 4, t.y + 14, 5, t.col, 1);
+                chtText(cv, t.text, px1 + 3 + (CHT_W - 4 - px1 - 3) / 2, t.y + 6, 'b18', C.dark, 'c');
+            }
+        } else if (!has) {
+            chtText(cv, 'Stoch için yeterli mum yok', (px0 + px1) / 2, (sTop + sBot) / 2 + 6, 'r18', C.dim, 'c');
+        }
+    }
+
+    // --- başlık ---
+    {
+        let x = px0 + 4;
+        x += chtText(cv, o.name, x, 38, 'b26', C.txt, 'l') + 14;
+        chtText(cv, '· ' + o.tf + ' · ' + o.venue, x, 38, 'r18', C.dim, 'l');
+        const b = lastB, chg = (b.c / b.o - 1) * 100;
+        const col = b.c >= b.o ? C.up : C.dn;
+        let hx = px0 + 4;
+        const pair = (lab, val, c2) => { hx += chtText(cv, lab, hx, 70, 'r18', C.dim, 'l') + 6; hx += chtText(cv, val, hx, 70, 'r18', c2, 'l') + 16; };
+        pair('A', fmt(b.o), col); pair('Y', fmt(b.h), col); pair('D', fmt(b.l), col); pair('K', fmt(b.c), col);
+        chtText(cv, (chg >= 0 ? '+' : '−') + Math.abs(chg).toFixed(2) + '%', hx, 70, 'b18', col, 'l');
+        // gösterge açıklamaları (ana panelin sol üstü)
+        let ly = mTop + 24, lx = px0 + 12;
+        const legend = [];
+        if (st && st.dir[iLast]) legend.push({ col: runColOf(st.dir[iLast]), text: 'SuperTrend (10, 3)' });
+        if (ema && o.ema.name) legend.push({ col: C.ema, text: o.ema.name });
+        let legW = 0;
+        for (const it of legend) legW += 30 + chtTextWidth(it.text, 'r18') + 20;
+        if (legend.length) chtRect(cv, px0 + 3, mTop + 5, px0 + 12 + legW - 8, mTop + 34, C.bg, 0.88);
+        for (const it of legend) {
+            chtRect(cv, lx, ly - 8, lx + 22, ly - 4, it.col, 1);
+            lx += 30 + chtText(cv, it.text, lx + 30, ly, 'r18', C.dim, 'l') + 20;
+        }
+        if (live) {
+            const t2 = 'Son mum henüz kapanmadı (içi boş)';
+            chtRect(cv, px0 + 3, ly + 8, px0 + 12 + chtTextWidth(t2, 'r18') + 8, ly + 36, C.bg, 0.88);
+            chtText(cv, t2, px0 + 12, ly + 28, 'r18', C.dim, 'l');
+        }
+        if (o.note) chtText(cv, o.note, px0 + 12, mBot - 12, 'r18', C.dim, 'l');
+    }
+
+    // --- alt bilgi ---
+    chtText(cv, 'ScalpPro Quant · kâğıt üstü, emir değildir', px0 + 4, footY, 'r15', C.dim, 'l');
+    if (o.stamp) chtText(cv, o.stamp, CHT_W - 14, footY, 'r15', C.dim, 'r');
+    return chtEncodePng(cv);
+}
+
+// ---------- /trend coin: grafik komutu (resim + kısa özet) ----------
+// Yalnız herkese açık mum verisini okur. Trend denemesinin kaydına, sanal kasaya ve canlı sinyal sistemine DOKUNMAZ.
+const CHT_SHOW = 90;                          // grafikte gösterilen mum sayısı
+const CHT_LIMIT = 1000;                       // hesap için çekilen mum (taramayla aynı: durum taramayla uyuşsun)
+let chtBusy = false;
+
+// 'truth', 'TRUTHUSDT', 'truth/usdt', 'truthusdt.p' -> 'TRUTH'; geçersizse null
+function chtCoinToken(raw) {
+    if (raw === undefined || raw === null) return null;
+    let s = String(raw).toUpperCase().replace(/[\s\/\-_]/g, '');
+    s = s.replace(/USDT(\.P)?$/, '').replace(/[^A-Z0-9]/g, '');
+    if (s.length < 1 || s.length > 14) return null;
+    return s;
+}
+
+// Ham mumlar: Bybit, olmazsa Binance. Dönüş: { rows, venue } | { rows: null, net }  (net: ağ/limit sorunu görüldü mü)
+async function chtFetchRaw(sym, kind) {
+    const ivB = kind === 'D' ? 'D' : '240', ivX = kind === 'D' ? '1d' : '4h';
+    let net = false;
+    const r = await lspGetRetry(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${sym}&interval=${ivB}&limit=${CHT_LIMIT}`);
+    if (!r) net = true;
+    else if (r.json && r.json.retCode === 0 && r.json.result && Array.isArray(r.json.result.list) && r.json.result.list.length) {
+        return { rows: r.json.result.list.map(x => [x[0], x[1], x[2], x[3], x[4]]), venue: 'Bybit' };
+    }
+    const b = await lspGetRetry(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${ivX}&limit=${CHT_LIMIT}`);
+    if (!b) net = true;
+    else if (Array.isArray(b.json) && b.json.length) {
+        return { rows: b.json.map(x => [x[0], x[1], x[2], x[3], x[4]]), venue: 'Binance' };
+    }
+    return { rows: null, net };
+}
+
+// Coin adını sembole çevirir: X+USDT, yoksa 1000X, 10000X, 1000000X (ör. PEPE -> 1000PEPEUSDT)
+async function chtFindCoin(base, kind) {
+    const cands = /^\d/.test(base) ? [base + 'USDT'] : [base + 'USDT', '1000' + base + 'USDT', '10000' + base + 'USDT', '1000000' + base + 'USDT'];
+    let netFails = 0;
+    for (const sym of cands) {
+        const got = await chtFetchRaw(sym, kind);
+        if (got.rows) return { sym, rows: got.rows, venue: got.venue };
+        if (got.net) { netFails++; if (netFails >= 2) return { sym: null, net: true }; }
+    }
+    return { sym: null, net: netFails > 0 };
+}
+
+// Mumları temizler (taramayla aynı kural), canlı (kapanmamış) mumu ayırır, SuperTrend hesaplar. Canlı mum SuperTrend'e girmez.
+function chtAnalyze(rows, kind, now) {
+    const step = kind === 'D' ? TRD_DAY : TRD_H4;
+    const bars = trdCleanRows(rows, step, now - TRD_DELAY_MS);
+    const n = bars.t.length;
+    let live = null;
+    if (n) {
+        const want = bars.t[n - 1] + step;
+        for (const r of rows) {
+            if (Number(r[0]) !== want || want > now) continue;
+            const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]);
+            if (o > 0 && h > 0 && l > 0 && c > 0 && h >= l) live = { t: want, o, h, l, c };
+        }
+    }
+    const st = trdSuperTrend(bars.h, bars.l, bars.c);
+    return { kind, step, bars, live, st, n };
+}
+
+// Son kapanmış çubuktaki trend: yön, çizgi, ne zamandan beri, az önce mi döndü
+function chtTrend(an) {
+    const i = an.n - 1, st = an.st;
+    if (i < 1 || !st.dir[i]) return null;
+    const d = st.dir[i];
+    let k = i;
+    while (k > 0 && st.dir[k - 1] === d) k--;
+    const hasFlip = k > 0 && st.dir[k - 1] !== 0;                    // dönüş veride görüldü mü (yoksa trend veri başlamadan öncesinden)
+    return { d, line: st.line[i], hasFlip, since: hasFlip ? an.bars.t[k] + an.step : an.bars.t[k], fresh: hasFlip && k === i };
+}
+
+function chtWhen(t, kind) {
+    const d = lspTR(t);
+    const dm = `${lsp2(d.getUTCDate())}.${lsp2(d.getUTCMonth() + 1)}`;
+    return kind === 'D' ? dm : `${dm} ${lsp2(d.getUTCHours())}:${lsp2(d.getUTCMinutes())}`;
+}
+
+function chtLineText(label, kind, tr, price, now) {
+    if (!tr) return `<b>${label}</b>: yeterli geçmiş yok (trend hesaplanamadı)`;
+    const up = tr.d > 0;
+    const pct = (tr.line / price - 1) * 100;
+    const since = tr.hasFlip ? `${chtWhen(tr.since, kind)} (${lspDur(now - tr.since)} önce)` : `en az ${lspDur(now - tr.since)}`;
+    let t = `<b>${label}</b>: ${up ? '🟢 yükseliş trendi (AL tarafı)' : '🔴 düşüş trendi (SAT tarafı)'}\n   Başlangıç: ${since}. Çizgi ${formatPrice(tr.line, price)}, fiyatın %${Math.abs(pct).toFixed(Math.abs(pct) >= 100 ? 0 : 1)} ${pct >= 0 ? 'üstünde' : 'altında'}.`;
+    if ((up && price < tr.line) || (!up && price > tr.line)) t += `\n   ⚠️ Fiyat şu an çizginin öbür tarafında; mum kapanışında da öyle kalırsa trend döner.`;
+    return t;
+}
+
+function chtCaption(sym, venue, price, anD, anH, now) {
+    const trD = anD ? chtTrend(anD) : null, trH = anH ? chtTrend(anH) : null;
+    let t = `📈 <b>${lspName(sym)}/USDT</b> · şu an <b>${formatPrice(price, price)}</b> (${venue})\n\n`;
+    t += (anD ? chtLineText('GÜNLÜK', 'D', trD, price, now) : `<b>GÜNLÜK</b>: veri alınamadı`) + '\n';
+    t += (anH ? chtLineText('4 SAATLİK', 'H', trH, price, now) : `<b>4 SAATLİK</b>: veri alınamadı`);
+    if (trD && trH) t += `\n   ${trH.d === trD.d ? '✅ Günlükle aynı yönde.' : '⚠️ Günlüğe ters yönde: 4S+GÜNLÜK hattı bu yönde yeni işlem açmaz.'}`;
+    t += '\n\n';
+    if (trD && trD.fresh) t += `🔔 Günlük çizgi son kapanışta döndü: <b>${trD.d > 0 ? 'AL' : 'SAT'}</b> (kâğıt üstü).`;
+    else if (trH && trH.fresh) t += (trD && trD.d === trH.d) ? `🔔 4 saatlik çizgi son kapanışta döndü: <b>${trH.d > 0 ? 'AL' : 'SAT'}</b>, günlükle aynı yönde (4S+GÜNLÜK hattında giriş sinyali).` : `ℹ️ 4 saatlik çizgi döndü ama günlük trende ters; 4S+GÜNLÜK hattı girmez.`;
+    else t += `⚪ Şu an yeni giriş sinyali yok: sinyal yalnızca çizgi döndüğü anda gelir.`;
+    t += TARGET_COINS.includes(sym)
+        ? `\n📋 Bu coin botun takip listesinde (açık sanal işlem için: /trend acik).`
+        : `\nℹ️ Bu coin takip listesinde değil: bot bunun için sinyal göndermez, grafik yalnızca bu istek için çizildi.`;
+    t += `\n<i>Kâğıt üstü bilgi, emir değildir.</i>`;
+    return t;
+}
+
+// Telegram sendPhoto (resim dosyası, HTML altyazı). Başarıda mesaj nesnesi, hatada null.
+function sendTelegramPhoto(filename, buf, caption, replyToId = null, silent = false) {
+    return new Promise((resolve) => {
+        const boundary = '----scalppro' + Date.now() + Math.floor(Math.random() * 1e9);
+        const field = (n, v) => `--${boundary}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+        let head = field('chat_id', CHAT_ID) + field('parse_mode', 'HTML');
+        if (caption) head += field('caption', caption);
+        if (replyToId) head += field('reply_to_message_id', replyToId);
+        if (silent) head += field('disable_notification', 'true');
+        head += `--${boundary}\r\nContent-Disposition: form-data; name="photo"; filename="${filename}"\r\nContent-Type: image/png\r\n\r\n`;
+        const body = Buffer.concat([Buffer.from(head, 'utf8'), buf, Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')]);
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        const req = https.request({
+            hostname: 'api.telegram.org', port: 443, path: `/bot${TELEGRAM_TOKEN}/sendPhoto`, method: 'POST',
+            headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length },
+            timeout: 25000
+        }, (res) => {
+            let data = '';
+            res.on('data', c => data += c);
+            res.on('end', () => { try { const j = JSON.parse(data); fin(j && j.ok ? j.result : null); } catch (e) { fin(null); } });
+        });
+        req.on('timeout', () => { req.destroy(); fin(null); });
+        req.on('error', () => fin(null));
+        req.write(body);
+        req.end();
+    });
+}
+
+// Bir coinin grafik resmini ve özet yazısını hazırlar (Telegram'a göndermez). Karşı zaman dilimini de çeker (özet yazısı için).
+// Dönüş: { n, png, caption, fname }; n < 2 ise çizilemez, png null ise çizim hatası (yazı yine hazır).
+async function chtPrepare(sym, venue, rows, kind, now) {
+    const an = chtAnalyze(rows, kind, now);
+    if (an.n < 2) return { n: an.n, png: null, caption: null, fname: null };
+    const other = kind === 'D' ? 'H' : 'D';
+    let anO = null;
+    try { const g = await chtFetchRaw(sym, other); if (g.rows) anO = chtAnalyze(g.rows, other, now); } catch (e) {}
+    const anD = kind === 'D' ? an : anO, anH = kind === 'H' ? an : anO;
+    const price = an.live ? an.live.c : an.bars.c[an.n - 1];
+    let caption = chtCaption(sym, venue, price, anD, anH, now);
+    if (caption.replace(/<[^>]+>/g, '').length > 1000) caption = `📈 <b>${lspName(sym)}/USDT</b> · şu an <b>${formatPrice(price, price)}</b> (${venue})\n<i>Kâğıt üstü bilgi, emir değildir.</i>`;
+    let png = null;
+    try {
+        const ema = an.n >= 200 ? { name: 'EMA 200', arr: chtEmaSeries(an.bars.c, 200) } : null;
+        png = chtRenderChart({
+            name: sym.replace(/USDT$/, '') + ' / USDT', tf: kind === 'D' ? 'Günlük' : '4 Saatlik', venue,
+            bars: an.bars, live: an.live, st: an.st, ema, stoch: chtStochSeries(an.bars.c), step: an.step, show: CHT_SHOW,
+            stamp: lspDate(now) + ' (TR)', fmt: (v) => formatPrice(v, price)
+        });
+    } catch (e) { console.error('Grafik çizim hatası:', e && e.message); }
+    return { n: an.n, png, caption, fname: `${sym}_${kind === 'D' ? 'gunluk' : '4s'}.png` };
+}
+
+// /trend truth, /trend truth 4s, /trend grafik truth ...
+async function chtCommand(base, tfTok, msgId) {
+    if (chtBusy) return sendTelegramMessage(`⏳ Bir grafik hazırlanıyor, birkaç saniye sonra tekrar yazın.`, msgId);
+    chtBusy = true;
+    try {
+        const kind = /^(4|4s|4h|4sa|4saat|saatlik|h)$/.test(tfTok || '') ? 'H' : 'D';
+        const now = Date.now();
+        const f = await chtFindCoin(base, kind);
+        if (!f.sym) {
+            if (f.net) return sendTelegramMessage(`⚠️ Borsalara şu an ulaşılamadı, birazdan tekrar deneyin.`, msgId);
+            return sendTelegramMessage(`❓ <b>${btEsc(base)}</b> adında bir USDT vadeli coin bulamadım (Bybit ve Binance'e baktım). Yazımı kontrol edin.\nÖrnek: <b>/trend truth</b> (günlük grafik), <b>/trend btc 4s</b> (4 saatlik grafik)\nTüm komutların listesi: <b>/trend yardim</b>`, msgId);
+        }
+        const pr = await chtPrepare(f.sym, f.venue, f.rows, kind, now);
+        if (pr.n < 2) return sendTelegramMessage(`⚠️ <b>${lspName(f.sym)}</b> için yeterli mum yok (${pr.n}); grafik çizilemedi.`, msgId);
+        const caption = pr.caption, png = pr.png, fname = pr.fname;
+        if (!png) return sendTelegramMessage(`⚠️ Grafik resmi çizilemedi; özet:\n\n${caption}`, msgId);
+        let sent = await sendTelegramPhoto(fname, png, caption, msgId);
+        if (!sent) { await sleep(1500); sent = await sendTelegramPhoto(fname, png, caption, msgId); }
+        if (!sent) return sendTelegramMessage(`⚠️ Grafik resmi gönderilemedi; özet:\n\n${caption}`, msgId);
+    } catch (e) {
+        console.error('Grafik komutu hatası:', e && e.message);
+        return sendTelegramMessage(`⚠️ Grafik hazırlanırken hata oluştu, tekrar deneyin.`, msgId).catch(() => {});
+    } finally {
+        chtBusy = false;
+    }
+}
+
+// ---------- Otomatik grafik: trend özetindeki yeni AL/SAT girişleri ----------
+// trdScan, özet Telegram'a gittikten sonra çağırır (seçim kuralı trdChartPicks'te). Arka planda ve sırayla çalışır: önceki iş bitmeden yenisi başlamaz.
+// Hata olursa sessizce atlanır (özet zaten gitti); trend kaydına, sanal kasaya ve canlı sinyal sistemine DOKUNMAZ. Resimler sessiz gider (bildirim sesi çıkarmaz).
+const CHT_AUTO_BUDGET_MS = 4 * 60000;         // iş bu süreyi aşarsa kalan resimler gönderilmez (bayat kalmasın)
+const CHT_AUTO_GAP_MS = 1200;                 // resimler arası bekleme
+let chtAutoChain = Promise.resolve();
+
+function chtAutoSchedule(picks) {
+    const list = (picks || []).map(p => ({ sym: p.sym, kind: p.kind === 'H' ? 'H' : 'D' }));
+    chtAutoChain = chtAutoChain.then(() => chtAutoRun(list)).catch((e) => { console.error('Otomatik grafik hatası:', e && e.message); });
+    return chtAutoChain;
+}
+
+function chtAutoIdle() { return chtAutoChain; }
+
+async function chtAutoRun(picks) {
+    const t0 = Date.now();
+    for (let i = 0; i < picks.length; i++) {
+        if (Date.now() - t0 > CHT_AUTO_BUDGET_MS) break;
+        if (i > 0) await sleep(CHT_AUTO_GAP_MS);
+        for (let w = 0; chtBusy && w < 120; w++) await sleep(500);          // kullanıcının /trend coin komutu sürüyorsa bekle (en çok 1 dk)
+        if (chtBusy) break;
+        chtBusy = true;
+        try {
+            await chtAutoOne(picks[i]);
+        } catch (e) {
+            console.error('Otomatik grafik hatası (' + picks[i].sym + '):', e && e.message);
+        } finally {
+            chtBusy = false;
+        }
+    }
+}
+
+async function chtAutoOne(p) {
+    const now = Date.now();
+    const g = await chtFetchRaw(p.sym, p.kind);
+    if (!g.rows) return false;
+    const pr = await chtPrepare(p.sym, g.venue, g.rows, p.kind, now);
+    if (pr.n < 2 || !pr.png) return false;
+    let sent = await sendTelegramPhoto(pr.fname, pr.png, pr.caption, null, true);
+    if (!sent) { await sleep(1500); sent = await sendTelegramPhoto(pr.fname, pr.png, pr.caption, null, true); }
+    return !!sent;
+}
 
 // ==========================================
 // 9. ANA ÇALIŞTIRICI, KAPANIŞTA YEDEKLEME
