@@ -6080,6 +6080,27 @@ function chtSpread(items, gap, lo, hi) {
     return a;
 }
 
+// Sağ eksen kutularını yerleştirir. items önem sırasındadır: ilki (son fiyat) olduğu yerde kalır. Her kutu kendi seviyesine en yakın boş yere konur:
+// diğer kutulara en az gap piksel uzakta, kendi seviyesinden en çok maxD piksel kayık, [lo, hi] aralığında (eşit uzaklıkta yukarıdaki yer seçilir).
+// Böyle bir yer yoksa kutu hiç çizilmez (seviye çizgisi yine görünür): hiçbir kutu seviyesinden çok uzağa itilip yanıltmaz. Dönüş: y'ye göre sıralı, y0 = gerçek seviye.
+function chtPlaceTags(items, gap, lo, hi, maxD) {
+    const eps = 1e-9, placed = [];
+    for (const t of items) {
+        const y0 = Math.min(hi, Math.max(lo, t.y));
+        const cands = [y0];
+        for (const q of placed) cands.push(q.y + gap, q.y - gap);
+        let best = null;
+        for (const p of cands) {
+            if (p < lo - eps || p > hi + eps || Math.abs(p - y0) > maxD + eps) continue;
+            if (placed.some(q => Math.abs(p - q.y) < gap - eps)) continue;
+            const d = Math.abs(p - y0), bd = best === null ? Infinity : Math.abs(best - y0);
+            if (d < bd - eps || (Math.abs(d - bd) <= eps && p < best)) best = p;
+        }
+        if (best !== null) placed.push(Object.assign({}, t, { y: best, y0: t.y }));
+    }
+    return placed.sort((a, b) => a.y - b.y);
+}
+
 // ---------- Ek hesaplar (yalnız "detay" görünümü ve kalan süre yazısı için) ----------
 // Kalan süreyi okunur yazar: "2 sa 31 dk", "42 dk", "1 gün 3 sa"
 function chtFmtDur(ms) {
@@ -6194,12 +6215,7 @@ function chtRenderChart(o) {
     const extend = (v) => { if (Number.isFinite(v) && v >= lo - 0.35 * r0 && v <= hi + 0.35 * r0) { if (v < eLo) eLo = v; if (v > eHi) eHi = v; } };
     for (let k = 0; k < show; k++) { if (st) extend(st.line[s0 + k]); if (ema) extend(ema[s0 + k]); }
     const chVal = (ch, i, sg) => ch.a + ch.b * (i - ch.i0) + sg * ch.k * ch.sd;       // kanal: sg = 0 orta, +1 üst, -1 alt çizgi
-    if (det && det.channel) {                                   // kanal çizgisinin bir ucu fiyat aralığına yakınsa aralığa katılır; çok uzaktaysa kırpılır (mumlar ezilmesin)
-        for (const sg of [-1, 0, 1]) for (const kk of [0, total - 1]) {
-            const v = chVal(det.channel, s0 + kk, sg);
-            if (Number.isFinite(v) && v >= loV - 0.6 * r0 && v <= hiV + 0.6 * r0) { if (v < eLo) eLo = v; if (v > eHi) eHi = v; }
-        }
-    }
+    // kanal çizgileri fiyat aralığını GENİŞLETMEZ (TradingView gibi: ölçeği mumlar belirler, çizgiler panelde kırpılır); sert düşüş/yükselişte mumlar ezilmesin
     const padV = (eHi - eLo) * 0.07 || r0 * 0.07;
     lo = eLo - padV; hi = eHi + padV;
     const yOf = (v) => mTop + (hi - v) / (hi - lo) * (mBot - mTop);
@@ -6221,17 +6237,11 @@ function chtRenderChart(o) {
     }
     if (det) { axTags.push({ y: yOf(hiV), text: fmt(hiV), col: C.dn, id: 'hi', lab: 'Yüksek' }); axTags.push({ y: yOf(loV), text: fmt(loV), col: C.up, id: 'lo', lab: 'Düşük' }); }
     for (const q of levels) axTags.push({ y: yOf(q.v), text: fmt(q.v), col: q.side === 'R' ? C.dn : C.up, id: 'lv' });
-    // çok kalabalıksa en az önemli etiketler (destek/direnç, sonra zarf) çıkarılır: hiçbir etiket kendi seviyesinden 60 pikselden fazla uzağa itilmez
-    let axCand = axTags.filter(t => t.y >= mTop && t.y <= mBot), axPlaced;
-    for (;;) {
-        axPlaced = chtSpread(axCand.map(t => ({ ...t, y0: t.y })), 28, mTop + 14, mBot - 14);
-        const bad = axPlaced.filter(t => Math.abs(t.y - t.y0) > 60 && (t.id === 'lv' || t.id === 'envH' || t.id === 'envL'));
-        if (!bad.length) break;
-        const pri = (t) => (t.id === 'lv' ? 0 : 1);
-        bad.sort((p, q) => pri(p) - pri(q) || Math.abs(q.y - q.y0) - Math.abs(p.y - p.y0));
-        const drop = bad[0];
-        axCand = axCand.filter(t => !(t.id === drop.id && t.y === drop.y0));
-    }
+    // önem sırası: son fiyat, SuperTrend, Yüksek/Düşük, EMA 200, zarf, destek/direnç (son fiyata yakın olanlar önce). Kutular seviyesinden en çok 30 piksel kayar (bir kutu boyu); yer yoksa çizilmez.
+    const AXPRI = { last: 0, st: 1, hi: 2, lo: 2, ema: 3, envH: 4, envL: 4, lv: 5 };
+    const axSorted = axTags.filter(t => t.y >= mTop && t.y <= mBot).map((t, i) => ({ t, i }))
+        .sort((p, q) => AXPRI[p.t.id] - AXPRI[q.t.id] || (p.t.id === 'lv' ? Math.abs(p.t.y - yLast) - Math.abs(q.t.y - yLast) : 0) || p.i - q.i).map(x => x.t);
+    const axPlaced = chtPlaceTags(axSorted, 26, mTop + 12, mBot - 12, 30);          // kutular 24 piksel yüksekliğinde, aralarında 2 piksel boşluk
 
     const dbg = o.dbg || null;
     if (dbg) Object.assign(dbg, { lo, hi, mTop, mBot, px0, px1, slotW, s0, show, total, hiV, loV, axis: axPlaced.map(t => ({ id: t.id, y: t.y, y0: t.y0 })), signal: [] });
@@ -6455,11 +6465,11 @@ function chtRenderChart(o) {
             chtText(cv, t.lab, px1 - 5 - lw / 2, t.y + 5, 'r15', C.txt, 'c');
         }
         if (t.id === 'last') {
-            chtRRect(cv, bx0, t.y - 14, bx1, t.y + 14, 5, t.col, 1);
+            chtRRect(cv, bx0, t.y - 12, bx1, t.y + 12, 5, t.col, 1);
             chtText(cv, t.text, (bx0 + bx1) / 2, t.y + 6, 'b18', C.dark, 'c');
         } else {
-            chtRRect(cv, bx0, t.y - 14, bx1, t.y + 14, 5, t.col, 1);
-            chtRRect(cv, bx0 + 2, t.y - 12, bx1 - 2, t.y + 12, 3, C.bg, 1);
+            chtRRect(cv, bx0, t.y - 12, bx1, t.y + 12, 5, t.col, 1);
+            chtRRect(cv, bx0 + 2, t.y - 10, bx1 - 2, t.y + 10, 3, C.bg, 1);
             chtText(cv, t.text, (bx0 + bx1) / 2, t.y + 6, 'b18', t.col, 'c');
         }
     }
