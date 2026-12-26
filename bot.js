@@ -178,10 +178,12 @@ let cloudWritesBlocked = false;    // hafıza okunamadıysa eski kasayı ezmemek
 let cloudSyncFails = 0;            // üst üste başarısız bulut güncellemesi sayacı
 let freshSince = 0;                // örnek hafızasız (sıfırdan) açıldıysa açılış zamanı: geri yüklemede bu andan sonraki işlemler korunur
 let lspInitDeferred = false;       // hafıza çözülene kadar kâğıt üstü test başlatılmaz
+let trdInitDeferred = false;       // hafıza çözülene kadar trend denemesi başlatılmaz
 const CLOUD_RE = /\[CLOUD_STATE:([A-Za-z0-9+/=]+)\]/;
 const CLOUD_SECOND_LOOK_MS = 45000;
 let logBackupFileId = null;   // Telegram'a yedeklenen son sinyal kaydı dosyası
 let lsBackupFileId = null;    // Telegram'a yedeklenen kâğıt üstü test (/ls) kayıt dosyası
+let trBackupFileId = null;    // Telegram'a yedeklenen günlük trend denemesi (/trend) kayıt dosyası
 
 // Olay tipleri:
 //  TP1, MANUAL_WIN        -> kazanç sayılır
@@ -286,6 +288,7 @@ function buildCloudObject(keepN) {
         cMsgId: cloudMessageId,
         lf: logBackupFileId,
         lsf: lsBackupFileId,
+        trf: trBackupFileId,
         maxSide: maxSameSideTrades,
         maxTotal: maxTotalActiveTrades
     };
@@ -329,6 +332,7 @@ function applyCloudObject(p) {
     if (p.cMsgId) cloudMessageId = p.cMsgId;
     if (p.lf) logBackupFileId = p.lf;
     if (p.lsf) lsBackupFileId = p.lsf;
+    if (p.trf) trBackupFileId = p.trf;
     if (p.maxSide && p.maxSide >= 1) maxSameSideTrades = p.maxSide;
     if (p.maxTotal && p.maxTotal >= 1) maxTotalActiveTrades = p.maxTotal;
     if (Array.isArray(p.act)) {
@@ -353,6 +357,7 @@ function saveLocalFileOnly() {
             cloudMessageId,
             logBackupFileId,
             lsBackupFileId,
+            trBackupFileId,
             maxSameSideTrades,
             maxTotalActiveTrades,
             mem: collectMemEntries()
@@ -374,6 +379,7 @@ function loadWalletState() {
             if (parsed.cloudMessageId) cloudMessageId = parsed.cloudMessageId;
             if (parsed.logBackupFileId) logBackupFileId = parsed.logBackupFileId;
             if (parsed.lsBackupFileId) lsBackupFileId = parsed.lsBackupFileId;
+            if (parsed.trBackupFileId) trBackupFileId = parsed.trBackupFileId;
             if (parsed.maxSameSideTrades) maxSameSideTrades = parsed.maxSameSideTrades;
             if (parsed.maxTotalActiveTrades) maxTotalActiveTrades = parsed.maxTotalActiveTrades;
             if (Array.isArray(parsed.activeTrades)) {
@@ -944,17 +950,18 @@ function adoptCloudState(parsed, opts = {}) {
     const merge = inFreshWindow(6 * 3600 * 1000);
     const keepOpen = merge ? Array.from(activeTrades.entries()).filter(([, t]) => (t.time || 0) >= freshSince) : [];
     const keepEvents = merge ? tradeHistory.filter(e => (e.time || 0) >= freshSince) : [];
-    const ownMsgId = cloudMessageId, ownLsf = lsBackupFileId;
+    const ownMsgId = cloudMessageId, ownLsf = lsBackupFileId, ownTrf = trBackupFileId;
     applyCloudObject(parsed);
     cloudMessageId = opts.liveId || ownMsgId || null;
     if (lsp && ownLsf) lsBackupFileId = ownLsf;               // çalışan kâğıt üstü testin yedek kimliği korunur (aşağıda eski olan seçilir)
+    if (trd && ownTrf) trBackupFileId = ownTrf;               // çalışan trend denemesinin yedek kimliği korunur (aşağıda eski olan seçilir)
     let keptTrades = 0;
     for (const [sym, t] of keepOpen) {
         if (!activeTrades.has(sym)) { activeTrades.set(sym, t); keptTrades++; }
     }
     if (keepEvents.length) tradeHistory = tradeHistory.concat(keepEvents);
     saveLocalFileOnly();
-    return { keptTrades, keptEvents: keepEvents.length, cloudLsf: parsed.lsf || null, ownLsf };
+    return { keptTrades, keptEvents: keepEvents.length, cloudLsf: parsed.lsf || null, ownLsf, cloudTrf: parsed.trf || null, ownTrf };
 }
 
 // Kâğıt üstü test: hem çalışan hem yedekteki kayıt varsa DAHA ESKİ başlayan (uzun süredir süren) test korunur.
@@ -986,6 +993,7 @@ async function ensureCloudPin() {
             const own = cloudMessageId;
             const info = adoptCloudState(r.parsed, { liveId: pid });
             await reconcileLs(info);
+    await reconcileTr(info);
             let added = 0;
             try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
             await syncStateToTelegramCloud();
@@ -1030,6 +1038,7 @@ async function cloudDegradedTick() {
             const info = adoptCloudState(r.parsed, { liveId: r.pinned.message_id });
             cloudWritesBlocked = false;
             await reconcileLs(info);
+    await reconcileTr(info);
             let added = 0;
             try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
             await syncStateToTelegramCloud();
@@ -1043,6 +1052,7 @@ async function cloudDegradedTick() {
             lspInitDeferred = false;
             try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
         }
+        await trdRunDeferredInit();
         await sendTelegramMessage(note);
     } catch (e) {
     } finally {
@@ -1075,6 +1085,7 @@ async function handleRestoreCommand(rawTxt, message) {
     const info = adoptCloudState(parsed);
     cloudWritesBlocked = false;
     await reconcileLs(info);
+    await reconcileTr(info);
     let added = 0;
     try { added = await restoreSignalLogFromFileId(logBackupFileId); } catch (e) {}
     // İşaretçiyi geri yüklenen duruma taşı: yeni hafıza mesajı (en yeni olur ve sabitlenir). Kaynak yedek mesajı olduğu gibi kalır.
@@ -1089,6 +1100,7 @@ async function handleRestoreCommand(rawTxt, message) {
         lspInitDeferred = false;
         try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
     }
+    await trdRunDeferredInit();
     let msg = `✅ <b>YEDEK BAŞARIYLA GERİ YÜKLENDİ!</b>\n💼 Kasa: <b>$${calculateCurrentBalance().toFixed(2)}</b> | 📂 Açık işlem: ${activeTrades.size}\n📜 İşlem geçmişi: ${tradeHistory.length} olay\n📝 Sinyal kaydı: +${added} eklendi (toplam ${signalLog.length})`;
     if (info.keptTrades || info.keptEvents) msg += `\n🔸 Yedekten bağımsız, açılıştan sonra oluşan ${info.keptTrades} işlem / ${info.keptEvents} olay korundu.`;
     msg += moved ? `\n☁️ Yeni hafıza mesajı oluşturuldu ve sabitlendi; yedek mesajınız olduğu gibi duruyor.` : `\n⚠️ Hafıza mesajı şu an yazılamadı, birkaç dakika içinde otomatik yeniden denenecek.`;
@@ -1096,7 +1108,7 @@ async function handleRestoreCommand(rawTxt, message) {
 }
 
 function cloudDebugState() {
-    return { cloudBootStatus, cloudWritesBlocked, cloudSyncFails, freshSince, cloudMessageId, lspInitDeferred, logBackupFileId, lsBackupFileId };
+    return { cloudBootStatus, cloudWritesBlocked, cloudSyncFails, freshSince, cloudMessageId, lspInitDeferred, trdInitDeferred, logBackupFileId, lsBackupFileId, trBackupFileId };
 }
 
 // ==========================================
@@ -2035,13 +2047,14 @@ async function scanExtremes(type, replyToId = null) {
     await sendTelegramMessage(text, replyToId);
 }
 
-function sendTelegramDocument(filename, content, caption, replyToId = null) {
+function sendTelegramDocument(filename, content, caption, replyToId = null, silent = false) {
     return new Promise((resolve) => {
         const boundary = '----scalppro' + Date.now();
         const field = (n, v) => `--${boundary}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
         let head = field('chat_id', CHAT_ID);
         if (caption) head += field('caption', caption);
         if (replyToId) head += field('reply_to_message_id', replyToId);
+        if (silent) head += field('disable_notification', 'true');
         head += `--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="${filename}"\r\nContent-Type: application/json\r\n\r\n`;
         const body = Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from(content, 'utf8'), Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')]);
         const req = https.request({
@@ -2223,6 +2236,7 @@ async function handleSingleTelegramCommand(message) {
     if (normTxt.startsWith('/backtest') || normTxt.startsWith('backtest')) return btHandleCommand(rawTxt, msgId);
     if (normTxt.startsWith('/veri') || normTxt === 'veri' || normTxt.startsWith('veri ')) return dxHandleCommand(rawTxt, msgId);
     if (/^\/?(ls|kalabalik)(@\w+)?(\s|$)/.test(normTxt)) return lspHandleCommand(rawTxt, msgId);
+    if (/^\/?trend(@\w+)?(\s|$)/.test(normTxt)) return trdHandleCommand(rawTxt, msgId);
     if (normTxt === 'dip' || normTxt === '/dip') return scanExtremes('DIP', msgId);
     if (normTxt === 'tepe' || normTxt === '/tepe') return scanExtremes('TEPE', msgId);
 
@@ -2279,7 +2293,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• <b>/trend</b> : Günlük trend şeridi (SuperTrend) kâğıt üstü denemesi, gerçek işlem açmaz: <b>/trend acik</b>, <b>/trend rapor</b>, <b>/trend son</b>, <b>/trend dosya</b>, <b>/trend durdur</b>.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -4573,6 +4587,746 @@ async function lspHandleCommand(rawTxt, msgId) {
 function lspDebugState() { return lsp; }
 
 // ==========================================
+// 13. GÜNLÜK TREND DENEMESİ: KÂĞIT ÜSTÜ (/trend)
+// ==========================================
+// Fikir (6 yıllık, 85 coinlik geri testten): grafiklerdeki "trend şeridi" sistemi = SuperTrend (ATR 10, çarpan 3), TradingView'ın ta.supertrend'i ile aynı mantık.
+//  Şerit yeşile dönünce AL, kırmızıya dönünce SAT. Kapanmış mumda dönüş olursa o mumun kapanışından girilir; işlem ters dönüşe kadar tutulur
+//  (ters dönüşte çıkış + ters yöne giriş). Stop çizgisi = şeridin kendisi (bilgi amaçlı; işlem yine dönüşte kapanır).
+// İki hat yan yana izlenir (aynı kural, aynı fiyatlar):
+//  GÜNLÜK    : günlük mumlarda her dönüş. Geri test: 2021-2026, 2.561 işlem, kazanma %39.7; kazanç az sayıda büyük işlemden geliyor.
+//  4S+GÜNLÜK : 4 saatlik mumlarda dönüş; YALNIZ günlük SuperTrend yönüyle aynı yöndeyse girilir. Geri test: son 2 yıl, kanıt zayıf.
+// Muhasebe: her işlem kasanın 1/N'i (N = tarama listesindeki coin sayısı), kaldıraçsız, tek yön %0.07 maliyet, Bybit fonlama dahil;
+//  kâr/zarar kapanışta kasaya işlenir. Her hat için ayrı $1000 sanal kasa.
+//  - Emir VERMEZ, borsa anahtarı KULLANMAZ; yalnızca herkese açık mum ve fonlama verisini okur.
+//  - Canlı sinyal motoruna, kasaya ve açık işlemlere DOKUNMAZ.
+const TRD_FILE = path.join(DATA_DIR, 'trend_deneme.json');
+const TRD_DAY = 86400000;
+const TRD_H4 = 4 * 3600000;
+const TRD_EQUITY0 = 1000;
+const TRD_COST_SIDE = 0.0007;                 // tek yön: %0.05 komisyon + %0.02 kayma
+const TRD_PERIOD = 10;
+const TRD_MULT = 3;
+const TRD_WARM = 30;                          // gösterge ısınması: ilk 30 çubukta dönüş sayılmaz (geri testteki kural)
+const TRD_MIN_R0 = 0.005;                     // stop mesafesi alt sınırı (R hesabı için)
+const TRD_D_LIMIT = 1000;                     // günlük mum sayısı (~2,7 yıl; Bybit sınırı 1000)
+const TRD_H_LIMIT = 1000;                     // 4 saatlik mum sayısı (~166 gün): bot uzun süre kapalı kalsa bile kaçan dönüşler yakalanır
+const TRD_DELAY_MS = 75000;                   // kapanıştan sonra bekleme (borsa mumu kesinleştirsin)
+const TRD_MAX_CLOSED = 50000;
+const TRD_MAX_OUTBOX = 30;
+const TRD_SCAN_BUDGET_MS = 8 * 60000;
+const TRD_BACKUP_EVERY_MS = 24 * 3600000;
+const TRD_LINES = ['D', 'H'];
+const TRD_LINE_NAME = { D: 'GÜNLÜK', H: '4S+GÜNLÜK' };
+let trd = null;                               // deneme durumu (kalıcı)
+let trdBusy = false;
+let trdTickLock = false;
+let trdOutboxBusy = false;
+let trdRetryAt = 0;
+let trdFailCount = 0;
+let trdRestoreFailed = false;
+let trdLocalCorrupt = false;
+let trdBackupSeq = 0;
+let trdBackupRetryAt = 0;
+let trdLastWarnAt = 0;
+const trdCoinFail = new Map();                // coin -> { n, until }
+const trdDailyCache = new Map();              // coin -> { t: Float64Array, dir: Int8Array, last: son kapanmış günlük çubuğun açılış zamanı }
+
+// ---------- Saf hesaplar (borsa/ağ gerektirmez; ayrı test edilir) ----------
+// SuperTrend: TradingView ta.supertrend ile aynı (Wilder RMA ATR, hl2 bantları, kapanışta dönüş). dir: +1 yukarı (AL), -1 aşağı (SAT), 0 tanımsız.
+function trdSuperTrend(h, l, c, period = TRD_PERIOD, mult = TRD_MULT, warm = TRD_WARM) {
+    const m = c.length;
+    const dir = new Int8Array(m), line = new Float64Array(m).fill(NaN);
+    if (m < period + warm + 2) return { dir, line };
+    const tr = new Float64Array(m);
+    tr[0] = h[0] - l[0];
+    for (let q = 1; q < m; q++) tr[q] = Math.max(h[q] - l[q], Math.abs(h[q] - c[q - 1]), Math.abs(l[q] - c[q - 1]));
+    const atr = new Float64Array(m).fill(NaN);
+    let s0 = 0;
+    for (let q = 0; q < period; q++) s0 += tr[q];
+    atr[period - 1] = s0 / period;
+    for (let q = period; q < m; q++) atr[q] = (atr[q - 1] * (period - 1) + tr[q]) / period;
+    const up = new Float64Array(m), lo = new Float64Array(m), st = new Float64Array(m);
+    for (let q = period - 1; q < m; q++) {
+        const hl2 = (h[q] + l[q]) / 2;
+        const bu = hl2 + mult * atr[q], bl = hl2 - mult * atr[q];
+        let pu, pl;
+        if (q === period - 1) { pu = 0; pl = 0; } else { pu = up[q - 1]; pl = lo[q - 1]; }
+        const pc = c[q - 1];
+        lo[q] = (bl > pl || pc < pl) ? bl : pl;
+        up[q] = (bu < pu || pc > pu) ? bu : pu;
+        let dr;
+        if (q === period - 1) dr = 1;                                   // Pine: 1 = düşüş
+        else if (st[q - 1] === up[q - 1]) dr = (c[q] > up[q]) ? -1 : 1; // önceki düşüştüyse: kapanış üst bandı aşarsa yukarı
+        else dr = (c[q] < lo[q]) ? 1 : -1;                              // önceki yükselişteyse: kapanış alt bandın altına inerse aşağı
+        st[q] = (dr === -1) ? lo[q] : up[q];
+        if (q >= period - 1 + warm) { dir[q] = -dr; line[q] = st[q]; }
+    }
+    return { dir, line };
+}
+
+// Kapanmış son çubuğun açılış zamanı (ms). now - gecikme zamanındaki son tam çubuk.
+function trdLatestClosedOpen(now, step) {
+    return Math.floor((now - TRD_DELAY_MS) / step) * step - step;
+}
+
+// Günlük yön tablosundan, closeT anında TAMAMLANMIŞ son günlük çubuğun yönü (yoksa 0).
+function trdDailyDirAt(dc, closeT) {
+    if (!dc || !dc.t || !dc.t.length) return 0;
+    let lo = 0, hi = dc.t.length - 1, ans = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (dc.t[mid] + TRD_DAY <= closeT) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans < 0 ? 0 : dc.dir[ans];
+}
+
+// Ham mumları ([[açılış, o, h, l, c], ...] herhangi sırada) temizler: kapanmış, geçerli, hizalı, artan, tekrarsız.
+function trdCleanRows(rows, step, now) {
+    const tmp = [];
+    for (const r of rows) {
+        const t = Number(r[0]), o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]);
+        if (!(t > 0) || !(o > 0) || !(h > 0) || !(l > 0) || !(c > 0) || !(h >= l)) continue;
+        if (t % step !== 0) continue;
+        if (t + step > now) continue;                     // henüz oluşmakta olan mum
+        tmp.push([t, o, h, l, c]);
+    }
+    tmp.sort((a, b) => a[0] - b[0]);
+    const out = [];
+    for (const r of tmp) { if (out.length && out[out.length - 1][0] === r[0]) continue; out.push(r); }
+    const n = out.length;
+    const bars = { t: new Float64Array(n), o: new Float64Array(n), h: new Float64Array(n), l: new Float64Array(n), c: new Float64Array(n) };
+    out.forEach((r, i) => { bars.t[i] = r[0]; bars.o[i] = r[1]; bars.h[i] = r[2]; bars.l[i] = r[3]; bars.c[i] = r[4]; });
+    return bars;
+}
+
+function trdStats(list) {
+    const n = list.length;
+    if (!n) return { n: 0 };
+    const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    const nets = list.map(t => t.n);
+    const Rs = list.map(t => t.n / Math.max(t.r0, TRD_MIN_R0));
+    const sorted = nets.slice().sort((a, b) => a - b);
+    const med = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+    const wins = nets.filter(x => x > 0).length;
+    const desc = nets.slice().sort((a, b) => b - a);
+    const k1 = Math.max(1, Math.floor(n * 0.01));
+    const exTop = n >= 50 ? mean(desc.slice(k1)) : null;
+    const lg = list.filter(t => t.d === 1), sh = list.filter(t => t.d === -1);
+    return { n, wins, wr: wins / n, mean: mean(nets), med, avgR: mean(Rs), sumR: Rs.reduce((a, b) => a + b, 0), exTop, k1,
+        nL: lg.length, nS: sh.length, meanL: lg.length ? mean(lg.map(t => t.n)) : null, meanS: sh.length ? mean(sh.map(t => t.n)) : null,
+        hold: mean(list.map(t => t.t1 - t.t0)) };
+}
+
+// ---------- Veri çekme (yalnız herkese açık uçlar: Bybit; yedek Binance) ----------
+async function trdFetchBars(sym, kind, now) {
+    const step = kind === 'D' ? TRD_DAY : TRD_H4;
+    const limit = kind === 'D' ? TRD_D_LIMIT : TRD_H_LIMIT;
+    let rows = null;
+    const r = await lspGetRetry(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${sym}&interval=${kind === 'D' ? 'D' : '240'}&limit=${limit}`);
+    if (r && r.json && r.json.retCode === 0 && r.json.result && Array.isArray(r.json.result.list) && r.json.result.list.length) {
+        rows = r.json.result.list.map(x => [x[0], x[1], x[2], x[3], x[4]]);
+    } else {
+        const b = await lspGetRetry(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${kind === 'D' ? '1d' : '4h'}&limit=${limit}`);
+        if (b && Array.isArray(b.json) && b.json.length) rows = b.json.map(x => [x[0], x[1], x[2], x[3], x[4]]);
+    }
+    if (!rows) return null;
+    return trdCleanRows(rows, step, now - TRD_DELAY_MS);          // yalnız gecikme süresi dolmuş (kesinleşmiş) mumlar
+}
+
+// (t0, t1] aralığındaki fonlama oranları toplamı. Bybit; olmazsa Binance; o da olmazsa tahmin (8 saatte %0.01).
+async function trdFundingSum(sym, t0, t1) {
+    if (!(t1 > t0)) return { sum: 0, est: false };
+    let cur = t1, sum = 0, ok = true, seenOldest = Infinity;
+    for (let page = 0; page < 5; page++) {
+        const r = await lspGetRetry(`https://api.bybit.com/v5/market/funding/history?category=linear&symbol=${sym}&endTime=${cur}&limit=200`);
+        if (!r || !r.json || r.json.retCode !== 0 || !r.json.result || !Array.isArray(r.json.result.list)) { ok = false; break; }
+        const list = r.json.result.list;
+        let oldest = Infinity;
+        for (const it of list) {
+            const ts = Number(it.fundingRateTimestamp), f = Number(it.fundingRate);
+            if (!(ts > 0) || Number.isNaN(f)) continue;
+            if (ts < oldest) oldest = ts;
+            if (ts > t0 && ts <= t1) sum += f;
+        }
+        if (list.length < 200 || !isFinite(oldest) || oldest <= t0) return { sum, est: false };
+        seenOldest = oldest;
+        cur = oldest - 1;
+    }
+    if (ok) {                                                  // sayfa sınırı aşıldı: görülen kısım tüm süreye oranlanır, tahmin işaretli
+        const cover = t1 - seenOldest;
+        return { sum: cover > 0 ? sum * (t1 - t0) / cover : sum, est: true };
+    }
+    const b = await lspGetRetry(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${sym}&startTime=${t0 + 1}&endTime=${t1}&limit=1000`);
+    if (b && Array.isArray(b.json)) {
+        let s2 = 0;
+        for (const it of b.json) { const ts = Number(it.fundingTime), f = Number(it.fundingRate); if (ts > t0 && ts <= t1 && !Number.isNaN(f)) s2 += f; }
+        return { sum: s2, est: false };
+    }
+    return { sum: 0.0001 * (t1 - t0) / (8 * 3600000), est: true };
+}
+
+// ---------- Tarama: bir coin için (yalnız okur, durumu DEĞİŞTİRMEZ) ----------
+// Dönüşleri sırayla gezer; coinin mevcut pozisyonunu yerelde kopyalayıp "çıkış / giriş / alınmadı" olaylarını üretir.
+async function trdCollect(line, sym, st, bars, stv, wm, step, dc, res) {
+    const t = bars.t, c = bars.c, dir = stv.dir, ln = stv.line;
+    let pos = st[line].pos[sym] ? { d: st[line].pos[sym].d, e: st[line].pos[sym].e, t: st[line].pos[sym].t, r0: st[line].pos[sym].r0 } : null;
+    const closes = [];
+    for (let i = 1; i < t.length; i++) {
+        if (t[i] <= wm) continue;
+        const d = dir[i], p = dir[i - 1];
+        if (d === 0 || p === 0 || d === p) continue;
+        const closeT = t[i] + step, px = c[i], sl = ln[i];
+        if (pos) {
+            const ev = { kind: 'close', line, sym, t: closeT, d: pos.d, e: pos.e, x: px, t0: pos.t, r0: pos.r0 };
+            res.ev.push(ev); closes.push(ev); pos = null;
+        }
+        const allow = line === 'D' ? true : (trdDailyDirAt(dc, closeT) === d);
+        if (allow) {
+            const r0 = Math.max(Math.abs(px - sl) / px, TRD_MIN_R0);
+            const ev = { kind: 'open', line, sym, t: closeT, d, e: px, sl, r0 };
+            if (line === 'D') {
+                try {                                                      // yalnız bilgi: Stokastik RSI ve EMA200 konumu
+                    const sr = calculateStochRSI(Array.from(c.subarray(Math.max(0, i - 150), i + 1)));
+                    const e200 = calculateEMA(Array.from(c.subarray(Math.max(0, i - 400), i + 1)), 200);
+                    ev.extra = { k: sr.k, d: sr.d, e200: e200 ? (px > e200 ? 'üstünde' : 'altında') : null };
+                } catch (e) {}
+            }
+            res.ev.push(ev);
+            pos = { d, e: px, t: closeT, r0 };
+        } else {
+            res.ev.push({ kind: 'skip', line, sym, t: closeT, d, e: px });
+        }
+    }
+    for (const ev of closes) {
+        const f = await trdFundingSum(sym, ev.t0, ev.t);
+        ev.fund = f.sum; ev.fe = f.est ? 1 : 0;
+        ev.net = ev.d * (ev.x / ev.e - 1) - ev.d * ev.fund - 2 * TRD_COST_SIDE;
+    }
+}
+
+async function trdProcessCoin(st, sym, tD, tH, now) {
+    const res = { sym, ev: [], wmD: null, wmH: null, lastClose: null, behind: false };
+    const wD = st.D.t[sym] || 0, wH = st.H.t[sym] || 0;
+    if (wD < tD) {
+        const bars = await trdFetchBars(sym, 'D', now);
+        if (bars) {
+            const stv = trdSuperTrend(bars.h, bars.l, bars.c);
+            const last = bars.t.length ? bars.t[bars.t.length - 1] : 0;
+            trdDailyCache.set(sym, { t: bars.t, dir: stv.dir, last });
+            await trdCollect('D', sym, st, bars, stv, wD, TRD_DAY, null, res);
+            res.wmD = Math.max(wD, last);
+            if (res.wmD < tD) res.behind = true;
+        } else res.behind = true;
+    }
+    if (wH < tH) {
+        const bars = await trdFetchBars(sym, 'H', now);
+        if (bars) {
+            const stv = trdSuperTrend(bars.h, bars.l, bars.c);
+            const last = bars.t.length ? bars.t[bars.t.length - 1] : 0;
+            // günlük yön: dönüş varsa, dönüş anında tamamlanmış son günlük çubuğu içeren tablo gerekir
+            let hasFlip = false, lastFlipClose = 0;
+            for (let i = 1; i < bars.t.length; i++) {
+                if (bars.t[i] <= wH) continue;
+                if (stv.dir[i] !== 0 && stv.dir[i - 1] !== 0 && stv.dir[i] !== stv.dir[i - 1]) { hasFlip = true; lastFlipClose = bars.t[i] + TRD_H4; }
+            }
+            let dc = trdDailyCache.get(sym) || null, dailyOk = true;
+            if (hasFlip) {
+                const needOpen = Math.floor(lastFlipClose / TRD_DAY) * TRD_DAY - TRD_DAY;
+                if (!dc || dc.last < needOpen) {
+                    const db = await trdFetchBars(sym, 'D', now);
+                    if (db) {
+                        const ds = trdSuperTrend(db.h, db.l, db.c);
+                        dc = { t: db.t, dir: ds.dir, last: db.t.length ? db.t[db.t.length - 1] : 0 };
+                        trdDailyCache.set(sym, dc);
+                    } else dc = null;
+                }
+                if (!dc || dc.last < needOpen) dailyOk = false;
+            }
+            if (dailyOk) {
+                await trdCollect('H', sym, st, bars, stv, wH, TRD_H4, dc, res);
+                res.wmH = Math.max(wH, last);
+                if (bars.t.length) res.lastClose = bars.c[bars.t.length - 1];
+                if (res.wmH < tH) res.behind = true;
+            } else res.behind = true;
+        } else res.behind = true;
+    }
+    return res;
+}
+
+// ---------- Durum, kalıcılık ----------
+function trdUniverse() {
+    const set = new Set(TARGET_COINS);
+    if (trd) { for (const s of Object.keys(trd.D.pos)) set.add(s); for (const s of Object.keys(trd.H.pos)) set.add(s); }
+    return Array.from(set);
+}
+
+function trdNewState() {
+    const now = Date.now();
+    const tD = trdLatestClosedOpen(now, TRD_DAY), tH = trdLatestClosedOpen(now, TRD_H4);
+    const st = { v: 1, active: true, createdAt: now, startedAt: now, savedAt: 0, backupPending: false, lastBackupAt: 0, dirty: true, announced: false,
+        D: { t: {}, pos: {} }, H: { t: {}, pos: {} },
+        eq: { D: TRD_EQUITY0, H: TRD_EQUITY0 }, peak: { D: TRD_EQUITY0, H: TRD_EQUITY0 }, maxDD: { D: 0, H: 0 },
+        closed: [], agg: { D: { n: 0, w: 0, sn: 0 }, H: { n: 0, w: 0, sn: 0 } }, skipped: 0,
+        px: {}, pxT: 0, outbox: [], scans: 0, lastScan: null };
+    for (const s of TARGET_COINS) { st.D.t[s] = tD; st.H.t[s] = tH; }     // geçmiş dönüşler sayılmaz: yalnız bugünden sonrası
+    return st;
+}
+
+function trdSaveLocal() {
+    if (!trd) return;
+    try {
+        trd.savedAt = Date.now();
+        const tmp = TRD_FILE + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(trd), 'utf8');
+        fs.renameSync(tmp, TRD_FILE);
+    } catch (e) {}
+}
+
+function trdValidState(j) {
+    return j && typeof j === 'object' && j.v === 1 && j.D && j.H && typeof j.D.t === 'object' && typeof j.D.pos === 'object' && typeof j.H.t === 'object' && typeof j.H.pos === 'object' &&
+        j.eq && typeof j.eq.D === 'number' && typeof j.eq.H === 'number' && Array.isArray(j.closed) && Array.isArray(j.outbox) && j.peak && j.maxDD && j.agg;
+}
+
+function trdLoadLocal() {
+    trdLocalCorrupt = false;
+    try {
+        if (fs.existsSync(TRD_FILE)) {
+            let j = null;
+            try { j = JSON.parse(fs.readFileSync(TRD_FILE, 'utf8')); } catch (e) {}
+            if (trdValidState(j)) return j;
+            trdLocalCorrupt = true;
+            try { fs.renameSync(TRD_FILE, TRD_FILE + '.bozuk'); } catch (e) {}      // bozuk dosya silinmez, yan tarafa alınır
+        }
+    } catch (e) {}
+    return null;
+}
+
+async function trdRestoreFromFileId(fileId) {
+    try {
+        if (!fileId) return null;
+        const info = await fetchJSON(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`, {}, 8000);
+        if (!info || !info.ok || !info.result || !info.result.file_path) return null;
+        const j = await fetchJSON(`https://api.telegram.org/file/bot${TELEGRAM_TOKEN}/${info.result.file_path}`, {}, 20000);
+        return trdValidState(j) ? j : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Yedek: durum dosyası sohbete (sessiz) belge olarak gönderilir; dosya kimliği bulut hafızaya yazılır (deploy sonrası geri yüklenir)
+async function trdBackupToTelegram(caption, silent = true) {
+    if (!trd) return false;
+    const my = ++trdBackupSeq;
+    trdBackupRetryAt = Date.now() + 10 * 60000;
+    const body = JSON.stringify(Object.assign({}, trd, { backupPending: false, dirty: false }));
+    trd.backupPending = true;
+    trdSaveLocal();
+    const res = await sendTelegramDocument('trend_deneme_yedek.json', body, caption, null, silent);
+    if (res && res.document && res.document.file_id) {
+        if (my === trdBackupSeq && trd) {                    // daha yeni bir yedek başladıysa onun sonucu geçerlidir
+            trBackupFileId = res.document.file_id;
+            trd.backupPending = false; trd.dirty = false; trd.lastBackupAt = Date.now();
+            trdSaveLocal();
+            saveLocalFileOnly();
+            await syncStateToTelegramCloud();
+        }
+        return true;
+    }
+    return false;
+}
+
+async function trdFlushBackup() {
+    try { if (trd && (trd.backupPending || trd.dirty)) await trdBackupToTelegram('💾 Trend denemesi yedeği (deploy öncesi)'); } catch (e) {}
+}
+
+// Kâğıt üstü test: hem çalışan hem yedekteki kayıt varsa DAHA ESKİ başlayan test korunur.
+async function reconcileTr(info) {
+    try {
+        if (!info || !info.cloudTrf || info.cloudTrf === info.ownTrf) return;
+        if (!trd) return;                                      // henüz başlatılmadı: trdInit buluttaki kimlikten yükler
+        const j = await trdRestoreFromFileId(info.cloudTrf);
+        if (j && (j.startedAt || j.createdAt || Infinity) < (trd.startedAt || trd.createdAt || Infinity)) {
+            trd = j; trBackupFileId = info.cloudTrf; trdSaveLocal(); saveLocalFileOnly();
+            console.log('📈 Trend denemesi: daha eski kayıt yedekten geri yüklendi');
+        }
+    } catch (e) {}
+}
+
+async function trdInit() {
+    trd = trdLoadLocal();
+    if (!trd && trBackupFileId) {
+        const j = await trdRestoreFromFileId(trBackupFileId);
+        if (j) { trd = j; trdSaveLocal(); console.log(`📈 Trend denemesi yedekten geri yüklendi (${trd.closed.length} kapanmış işlem)`); }
+        else trdRestoreFailed = true;
+    }
+    if (trd) {
+        if (trd.backupPending) trdBackupToTelegram('💾 Trend denemesi yedeği').catch(() => {});
+        return;
+    }
+    if (trdLocalCorrupt) trdRestoreFailed = true;
+    if (trdRestoreFailed) {
+        await sendTelegramMessage(`⚠️ <b>Trend denemesi kaydı okunamadı</b> (${trdLocalCorrupt ? 'yerel dosya bozuk' : 'Telegram yedeği alınamadı'}).\nEski kaydı kaybetmemek için yeni deneme otomatik başlatılmadı. Yeni bir deneme başlatmak isterseniz: <b>/trend baslat</b>`);
+        return;
+    }
+    trd = trdNewState();            // ilk kurulum: otomatik başlar (başlangıç mesajı ilk dakikalık kontrolde gönderilir)
+    trdSaveLocal();
+}
+
+// Bulut hafıza açılışta okunamadıysa trdInit ertelenir; hafıza çözülünce buradan başlatılır.
+async function trdRunDeferredInit() {
+    if (!trdInitDeferred) return;
+    trdInitDeferred = false;
+    try { await trdInit(); } catch (e) { console.error('Trend denemesi başlatma hatası:', e && e.message); }
+}
+
+// ---------- Biçimlendirme ----------
+const trdPctTxt = (x, d = 1) => (x >= 0 ? '+' : '') + (x * 100).toFixed(d) + '%';
+const trdN = () => Math.max(1, TARGET_COINS.length);
+
+function trdOpenLine(e, prev, now) {
+    const up = e.d === 1;
+    let s = `${up ? '🟢 <b>AL</b>' : '🔴 <b>SAT</b>'} · <b>${lspName(e.sym)}</b> [${TRD_LINE_NAME[e.line]}] · giriş ${formatPrice(e.e)} · stop çizgisi ${formatPrice(e.sl, e.e)} (${up ? '−' : '+'}${(Math.abs(e.e - e.sl) / e.e * 100).toFixed(1)}%)`;
+    if (e.extra) s += ` · Stoch ${e.extra.k}/${e.extra.d}${e.extra.e200 ? ' · EMA200 ' + e.extra.e200 : ''}`;
+    if (prev) s += `\n   ↳ önceki ${prev.d === 1 ? 'AL' : 'SAT'} işlemi kapandı: <b>${trdPctTxt(prev.net)}</b> (${lspDur(prev.t - prev.t0)})`;
+    if (now - e.t > 30 * 60000) s += `\n   ⏱ gecikmeli: bu dönüş ${lspDur(now - e.t)} önce oldu`;
+    return s;
+}
+
+function trdExitLine(e, now) {
+    let s = `⚪ <b>ÇIKIŞ</b> · <b>${lspName(e.sym)}</b> [${TRD_LINE_NAME[e.line]}] · önceki ${e.d === 1 ? 'AL' : 'SAT'} işlemi kapandı: <b>${trdPctTxt(e.net)}</b> (${lspDur(e.t - e.t0)})`;
+    s += e.line === 'H' ? ' · günlük trende ters dönüş, yeni giriş yok' : '';
+    if (now - e.t > 30 * 60000) s += `\n   ⏱ gecikmeli: bu dönüş ${lspDur(now - e.t)} önce oldu`;
+    return s;
+}
+
+function trdDigestText(applied, skips, tH, now) {
+    const closeAt = new Map();
+    for (const e of applied) if (e.kind === 'close') closeAt.set(`${e.line}|${e.sym}|${e.t}`, e);
+    const used = new Set(), rows = [];
+    for (const e of applied) {
+        if (e.kind !== 'open') continue;
+        const prev = closeAt.get(`${e.line}|${e.sym}|${e.t}`);
+        if (prev) used.add(prev);
+        rows.push({ t: e.t, line: e.line, sym: e.sym, text: trdOpenLine(e, prev || null, now) });
+    }
+    for (const e of applied) if (e.kind === 'close' && !used.has(e)) rows.push({ t: e.t, line: e.line, sym: e.sym, text: trdExitLine(e, now) });
+    if (!rows.length) return null;
+    rows.sort((a, b) => (a.t - b.t) || (a.line < b.line ? -1 : a.line > b.line ? 1 : 0) || (a.sym < b.sym ? -1 : 1));
+    const late = rows.some(r => now - r.t > 30 * 60000);
+    let txt = `📈 <b>TREND DENEMESİ</b> · ${lspDate(tH + TRD_H4)} kapanışı (TR)\n<i>Kâğıt üstü: gerçek işlem açılmaz.</i>\n\n` + rows.map(r => r.text).join('\n');
+    if (skips > 0) txt += `\n\nℹ️ ${skips} dönüş günlük trende ters olduğu için 4S+GÜNLÜK hattında alınmadı.`;
+    if (late) txt += `\n<i>⏱ Bot kapalıyken ya da veri gecikince kaçırılan dönüşler de dahildir.</i>`;
+    return txt;
+}
+
+// ---------- Mesaj kuyruğu (Telegram erişilemezse kaybolmasın) ----------
+async function trdFlushOutbox() {
+    if (!trd || trdOutboxBusy) return;
+    trdOutboxBusy = true;
+    try {
+        for (let k = 0; k < 5 && trd && trd.outbox.length; k++) {
+            const r = await sendTelegramMessage(trd.outbox[0]);
+            if (!r) break;
+            trd.outbox.shift();
+            trdSaveLocal();
+            await sleep(300);
+        }
+    } catch (e) {
+    } finally {
+        trdOutboxBusy = false;
+    }
+}
+
+async function trdQueue(text) {
+    if (!trd || !text) return;
+    trd.outbox.push(text);
+    if (trd.outbox.length > TRD_MAX_OUTBOX) trd.outbox.shift();
+    trdSaveLocal();
+    await trdFlushOutbox();
+}
+
+async function trdAnnounceStart() {
+    if (!trd || trd.announced) return;
+    const now = Date.now();
+    const next = (Math.floor((now - TRD_DELAY_MS) / TRD_H4) + 1) * TRD_H4 + TRD_DELAY_MS;
+    const r = await sendTelegramMessage(`📈 <b>GÜNLÜK TREND DENEMESİ BAŞLADI (kâğıt üstü)</b>\n\nGrafiklerdeki renkli trend şeridi türünden bir sistem (SuperTrend 10/3) gerçek para olmadan, canlı veriyle sınanıyor. Emir verilmez.\nŞerit yeşile dönünce <b>AL</b>, kırmızıya dönünce <b>SAT</b>; işlem ters dönüşe kadar tutulur (dönüşte eski işlem kapanır, ters yönde yenisi açılır).\n\n<b>İki hat:</b>\n• <b>GÜNLÜK</b>: günlük mumlarda her dönüş. Tarama her gün 03:01 (TR).\n• <b>4S+GÜNLÜK</b>: 4 saatlik dönüş, yalnız günlük trendle aynı yöndeyse alınır. Tarama 4 saatte bir: 03:01, 07:01, 11:01, 15:01, 19:01, 23:01 (TR).\n\n💼 Her hat için ayrı ${lspUsd(TRD_EQUITY0)} sanal kasa; her işlem kasanın 1/${trdN()}'i, kaldıraçsız; maliyet ve fonlama dahil.\n🔸 Başlangıçta açık işlem yok: pozisyonlar ilk dönüşlerle birikir (günlük hatta bu birkaç hafta sürebilir).\n⏱ İlk tarama: <b>${lspDate(next)}</b> (TR). Dönüş olursa özet mesaj gelir.\n\n📚 <b>Geri test referansı</b> (yalnız bugünkü coinlerle, olduğundan iyimser olabilir): GÜNLÜK hat 2021-2026'da 2.561 işlem, kazanma oranı %39.7, tipik (ortadaki) işlem −%6.9; ortalama +%5.8 ama kazancın büyük kısmı en iyi %1'lik işlemlerden (onlar çıkınca +%0.8). 4S+GÜNLÜK yalnız son 2 yılda test edildi: işlem başına ortalama +%0.5, kanıt zayıf (o dönem coinler sert düştü, işlemlerin %70'i kısaydı).\n<i>Anlamlı bir yargı için en az 50 kapanmış işlem, güvenli yargı için aylar gerekir.</i>\n\n⌨️ <b>/trend</b> durum | <b>/trend acik</b> | <b>/trend rapor</b> | <b>/trend son</b>`);
+    if (r) {
+        trd.announced = true; trd.dirty = true; trdSaveLocal();
+        trdBackupToTelegram('💾 Trend denemesi yedeği (başladı)').catch(() => {});
+    }
+}
+
+// Kasa, işlem listesinin SAF bir işlevidir: olaylar zaman sırasıyla (aynı anda: önce çıkışlar, sonra girişler, coin adı sırasıyla) yeniden oynatılır.
+// Her işlemin büyüklüğü = girişteki kapanmış kasanın 1/N'i. Böylece bir coinin verisi geç gelse (kesinti, yeniden deneme) bile sonuç, her şey
+// zamanında işlenmiş gibi AYNI çıkar; kapanmış kasa, en büyük düşüş ve açık pozisyonların büyüklüğü hep tutarlıdır.
+function trdRecompute(st) {
+    for (const line of TRD_LINES) {
+        const evs = [];
+        for (const t of st.closed) if (t.l === line) { evs.push({ t: t.t0, k: 1, s: t.s, o: t }); evs.push({ t: t.t1, k: 0, s: t.s, o: t, close: true }); }
+        for (const [sym, p] of Object.entries(st[line].pos)) evs.push({ t: p.t, k: 1, s: sym, o: p });
+        evs.sort((a, b) => (a.t - b.t) || (a.k - b.k) || (a.s < b.s ? -1 : a.s > b.s ? 1 : 0));
+        let eq = TRD_EQUITY0, peak = TRD_EQUITY0, mdd = 0;
+        for (const ev of evs) {
+            if (!ev.close) { ev.o.q = eq; continue; }
+            eq += ev.o.q * ev.o.w * ev.o.n;
+            if (eq > peak) peak = eq;
+            const dd = eq / peak - 1;
+            if (dd < mdd) mdd = dd;
+        }
+        st.eq[line] = eq; st.peak[line] = peak; st.maxDD[line] = mdd;
+    }
+}
+
+// ---------- Tarama ----------
+async function trdScan(now, coins, tD, tH, universeN) {
+    const st = trd;
+    const t0 = Date.now();
+    const out = await lspPool(coins, (s) => (Date.now() - t0 > TRD_SCAN_BUDGET_MS ? { sym: s, skipped: true } : trdProcessCoin(st, s, tD, tH, now)), 4);
+    if (trd !== st) return;                                    // tarama sırasında sıfırlandı: sonuç atılır
+    const events = [];
+    const failed = [];
+    coins.forEach((s, i) => {
+        const r = out[i];
+        if (r && r.skipped) return;                              // süre bütçesi doldu: bir sonraki dakikalık kontrolde devam
+        if (!r) { failed.push(s); return; }
+        if (r.wmD !== null) st.D.t[s] = r.wmD;
+        if (r.wmH !== null) st.H.t[s] = r.wmH;
+        for (const e of r.ev) events.push(e);
+        if (r.lastClose) st.px[s] = r.lastClose;
+        if (r.behind) failed.push(s); else trdCoinFail.delete(s);
+    });
+    const fail = failed.length;
+    const systemic = fail > Math.max(3, universeN * 0.4);        // çoğu coin birden başarısız: borsa/ağ sorunu; tek tek coin sorunu değil
+    for (const s of failed) {                                    // tek coin sorununda üstel bekleme (en çok 30 dk); genel kesintide 2 dk'da bir
+        const f = trdCoinFail.get(s) || { n: 0, until: 0 };
+        if (!systemic) f.n++;
+        f.until = now + (systemic ? 120000 : Math.min(30 * 60000, 120000 * Math.pow(2, Math.max(0, f.n - 1))));
+        trdCoinFail.set(s, f);
+    }
+    // olayları zaman sırasıyla kasaya işle (aynı anda: önce çıkış, sonra giriş, sonra alınmayan)
+    const KO = { close: 0, open: 1, skip: 2 };
+    events.sort((a, b) => (a.t - b.t) || (KO[a.kind] - KO[b.kind]) || (a.line < b.line ? -1 : a.line > b.line ? 1 : 0) || (a.sym < b.sym ? -1 : a.sym > b.sym ? 1 : 0));
+    const applied = [];
+    let skips = 0;
+    for (const e of events) {
+        const L = st[e.line];
+        if (e.kind === 'skip') { skips++; st.skipped++; continue; }
+        if (e.kind === 'open') {
+            L.pos[e.sym] = { d: e.d, e: e.e, t: e.t, sl: e.sl, r0: e.r0, w: 1 / trdN(), q: st.eq[e.line] };
+            applied.push(e);
+            continue;
+        }
+        const pos = L.pos[e.sym];
+        if (!pos || pos.t !== e.t0 || pos.d !== e.d) continue;          // tutarsız kayıt: yoksay (olmamalı)
+        st.closed.push({ l: e.line, s: e.sym, d: pos.d, t0: pos.t, t1: e.t, e: pos.e, x: e.x, r0: pos.r0, n: e.net, f: e.fund, fe: e.fe, w: pos.w, q: pos.q });
+        delete L.pos[e.sym];
+        applied.push(e);
+    }
+    if (st.closed.length > TRD_MAX_CLOSED) st.closed.splice(0, st.closed.length - TRD_MAX_CLOSED);   // gerçekçi değil (yıllarca sürer); yalnız dosya boyutu sigortası
+    if (applied.length) trdRecompute(st);
+    st.pxT = now; st.dirty = true;
+    if (coins.length >= Math.ceil(universeN * 0.5)) {            // tam tarama; birkaç coinlik yeniden deneme turları sayılmaz
+        st.scans++;
+        st.lastScan = { t: now, coins: coins.length, fail, events: applied.length, tH, tD };
+    } else {
+        st.lastRetry = { t: now, coins: coins.length, fail, events: applied.length };
+    }
+    trdSaveLocal();
+    const txt = trdDigestText(applied, skips, tH, now);
+    if (txt) await trdQueue(txt);
+    if (systemic) {
+        trdRetryAt = now + 5 * 60000;
+        if (now - trdLastWarnAt > 2 * 3600000) {
+            trdLastWarnAt = now;
+            await sendTelegramMessage(`⚠️ <b>Trend denemesi:</b> ${fail}/${universeN} coinin mumu alınamadı, 5 dk sonra yeniden denenecek. Kayıtlı sonuçlar etkilenmez; kaçırılan dönüşler geriye dönük işlenir.`).catch(() => {});
+        }
+    }
+    // yedek: günde bir (ya da değişiklik varsa kapanışta); her taramada belge göndermemek için
+    if (st.dirty && now - (st.lastBackupAt || 0) >= TRD_BACKUP_EVERY_MS && !st.backupPending) trdBackupToTelegram('💾 Trend denemesi yedeği (günlük)').catch(() => {});
+}
+
+// ---------- Zamanlayıcı ----------
+async function trdTick() {
+    if (!trd || trdTickLock) return;
+    trdTickLock = true;
+    try {
+        const now = Date.now();
+        if (trd.backupPending && !trdBusy && now >= trdBackupRetryAt) {      // başarısız yedek: 10 dakikada bir yeniden dene
+            trdBackupRetryAt = now + 10 * 60000;
+            trdBackupToTelegram('💾 Trend denemesi yedeği (yeniden deneme)').catch(() => {});
+        }
+        if (trd.outbox.length) await trdFlushOutbox();
+        if (!trd || !trd.active || trdBusy) return;
+        if (!trd.announced) await trdAnnounceStart();
+        if (now < trdRetryAt) return;
+        const tD = trdLatestClosedOpen(now, TRD_DAY), tH = trdLatestClosedOpen(now, TRD_H4);
+        const universe = trdUniverse();
+        let changed = false;
+        for (const s of universe) {                                          // listeye sonradan eklenen coin: geçmiş dönüşler sayılmaz
+            if (trd.D.t[s] === undefined) { trd.D.t[s] = tD; changed = true; }
+            if (trd.H.t[s] === undefined) { trd.H.t[s] = tH; changed = true; }
+        }
+        const behind = universe.filter(s => ((trd.D.t[s] || 0) < tD || (trd.H.t[s] || 0) < tH) && now >= ((trdCoinFail.get(s) || {}).until || 0));
+        if (!behind.length) { if (changed) trdSaveLocal(); return; }
+        trdBusy = true;
+        try {
+            await trdScan(now, behind, tD, tH, universe.length);
+            trdFailCount = 0;
+        } catch (e) {
+            trdFailCount++;
+            trdRetryAt = Date.now() + Math.min(60, 5 * trdFailCount) * 60000;
+            console.error('Trend denemesi taraması hatası:', e && e.message);
+            if (trdFailCount === 1 || trdFailCount % 6 === 0) {
+                await sendTelegramMessage(`⚠️ <b>Trend denemesi:</b> tarama tamamlanamadı (${btEsc(e && e.message ? e.message : 'bilinmeyen hata')}).\n${Math.min(60, 5 * trdFailCount)} dk sonra tekrar denenecek. Kayıtlı sonuçlar etkilenmez.`).catch(() => {});
+            }
+        } finally {
+            trdBusy = false;
+        }
+    } catch (e) {
+        console.error('Trend denemesi zamanlayıcı hatası:', e && e.message);
+    } finally {
+        trdTickLock = false;
+    }
+}
+
+// ---------- Komutlar ----------
+function trdMarks(prices) {
+    const mark = (sym) => { const p = prices && prices.get(sym); return p > 0 ? p : (trd.px[sym] || 0); };
+    return mark;
+}
+
+async function trdStatusText() {
+    if (!trd) return `📈 Trend denemesi kaydı yok. Başlatmak için: <b>/trend baslat</b>`;
+    let prices = null;
+    try { prices = await lspFetchPrices(); } catch (e) {}
+    const mark = trdMarks(prices);
+    const now = Date.now();
+    const next = (Math.floor((now - TRD_DELAY_MS) / TRD_H4) + 1) * TRD_H4 + TRD_DELAY_MS;
+    const state = !trd.active ? '⏸ DURDURULDU' : (trdBusy ? '🔄 TARANIYOR' : '✅ ÇALIŞIYOR');
+    let txt = `📈 <b>GÜNLÜK TREND DENEMESİ (kâğıt üstü)</b>\nDurum: ${state} | başlangıç ${lspDate(trd.startedAt)}\n`;
+    if (trd.active) txt += `⏱ Sonraki tarama: <b>${lspDate(next)}</b> (${lspDur(next - now)} sonra)\n`;
+    if (trd.lastScan) txt += `🔎 Son tarama: ${lspDate(trd.lastScan.t)} | ${trd.lastScan.coins} coin${trd.lastScan.fail ? `, ${trd.lastScan.fail} sorunlu` : ''}, ${trd.lastScan.events} olay\n`;
+    const bad = Array.from(trdCoinFail.entries()).filter(([, f]) => f.n >= 3).map(([sym]) => lspName(sym));
+    if (bad.length) txt += `⚠️ Verisi alınamayan coin: ${bad.slice(0, 12).join(', ')}${bad.length > 12 ? ' …' : ''} (bu coinlerin dönüşleri veri gelene dek bekler, kaçan dönüşler sonradan işlenir)\n`;
+    txt += `\n💼 <b>Sanal kasa</b> (başlangıç ${lspUsd(TRD_EQUITY0)}; her işlem kasanın 1/${trdN()}'i, kaldıraçsız)\n`;
+    for (const line of TRD_LINES) {
+        const L = trd[line], s = trdStats(trd.closed.filter(t => t.l === line));
+        let unreal = 0, nL = 0, nS = 0;
+        for (const [sym, p] of Object.entries(L.pos)) {
+            if (p.d === 1) nL++; else nS++;
+            const m = mark(sym);
+            if (m > 0) unreal += p.q * p.w * p.d * (m / p.e - 1);
+        }
+        txt += `• <b>${TRD_LINE_NAME[line]}:</b> kapanmış kasa ${lspUsd(trd.eq[line])} (${trdPctTxt(trd.eq[line] / TRD_EQUITY0 - 1, 2)}) | anlık ${lspUsd(trd.eq[line] + unreal)} | açık ${nL + nS} (${nL} AL, ${nS} SAT) | kapanmış ${s.n} işlem${s.n ? ` | kazanma %${(s.wr * 100).toFixed(0)} | işlem başı ort. ${trdPctTxt(s.mean, 2)}` : ''}\n`;
+    }
+    txt += `\n<i>Ayrıntı: /trend acik (açık pozisyonlar), /trend rapor (istatistik), /trend son (son kapanan işlemler).</i>`;
+    if (trd.closed.length < 50) txt += `\n<i>Şu an ${trd.closed.length} kapanmış işlem var: sonuçlar rastgele dalgalanmadan ayırt edilemez, aceleyle karar vermeyin.</i>`;
+    return txt;
+}
+
+async function trdOpenText() {
+    if (!trd) return `📈 Trend denemesi kaydı yok. Başlatmak için: <b>/trend baslat</b>`;
+    let prices = null;
+    try { prices = await lspFetchPrices(); } catch (e) {}
+    const mark = trdMarks(prices);
+    const now = Date.now();
+    let txt = `📂 <b>TREND DENEMESİ: AÇIK POZİSYONLAR</b>\n<i>Parantez: girişten beri pozisyon yönündeki değişim, tutma süresi.</i>\n`;
+    for (const line of TRD_LINES) {
+        const rows = Object.entries(trd[line].pos).map(([sym, p]) => {
+            const m = mark(sym);
+            const chg = m > 0 ? p.d * (m / p.e - 1) : null;
+            return { sym, p, chg };
+        });
+        rows.sort((a, b) => ((b.chg === null ? -9 : b.chg) - (a.chg === null ? -9 : a.chg)));
+        txt += `\n<b>${TRD_LINE_NAME[line]}</b> (${rows.length})\n`;
+        for (const [d, nm, em] of [[1, 'AL', '🟢'], [-1, 'SAT', '🔴']]) {
+            const g = rows.filter(r => r.p.d === d);
+            txt += `${em} ${nm} (${g.length}): ${g.map(r => `${lspName(r.sym)} ${r.chg === null ? '' : trdPctTxt(r.chg, 1) + ' '}(${lspDur(now - r.p.t)})`).join(', ') || '-'}\n`;
+        }
+    }
+    return txt;
+}
+
+function trdLastText() {
+    if (!trd || !trd.closed.length) return `📈 Henüz kapanmış işlem yok.`;
+    const last = trd.closed.slice(-15).reverse();
+    let txt = `🧾 <b>TREND DENEMESİ: SON KAPANAN İŞLEMLER</b> (${trd.closed.length} işlemden son ${last.length})\n`;
+    for (const t of last) {
+        txt += `${lspShort(t.t1)} ${lsp2(lspTR(t.t1).getUTCHours())}:${lsp2(lspTR(t.t1).getUTCMinutes())} · <b>${lspName(t.s)}</b> ${t.d === 1 ? '🟢 AL' : '🔴 SAT'} [${TRD_LINE_NAME[t.l]}] → <b>${trdPctTxt(t.n)}</b> (${lspDur(t.t1 - t.t0)})\n`;
+    }
+    return txt;
+}
+
+function trdReportText() {
+    if (!trd) return `📈 Trend denemesi kaydı yok. Başlatmak için: <b>/trend baslat</b>`;
+    let txt = `📈 <b>TREND DENEMESİ: RAPOR</b>\n<i>Tüm rakamlar maliyet ve fonlama düşüldükten sonra, işlemin kendi yönünde (AL ise yükseliş, SAT ise düşüş kazandırır).</i>\n`;
+    for (const line of TRD_LINES) {
+        const s = trdStats(trd.closed.filter(t => t.l === line));
+        txt += `\n<b>${TRD_LINE_NAME[line]}</b> — ${s.n} kapanmış, ${Object.keys(trd[line].pos).length} açık\n`;
+        if (!s.n) { txt += `Henüz kapanmış işlem yok.\n`; continue; }
+        txt += `• kazanma oranı %${(s.wr * 100).toFixed(0)} (${s.wins}/${s.n}) | ortalama işlem ${trdPctTxt(s.mean, 2)} | tipik (ortadaki) işlem ${trdPctTxt(s.med, 2)}\n`;
+        if (s.exTop !== null) txt += `• en iyi ${s.k1} işlem hariç ortalama: ${trdPctTxt(s.exTop, 2)} <i>(kazanç birkaç büyük işleme mi bağlı?)</i>\n`;
+        txt += `• AL: ${s.nL} işlem${s.meanL !== null ? ' ort. ' + trdPctTxt(s.meanL, 2) : ''} | SAT: ${s.nS} işlem${s.meanS !== null ? ' ort. ' + trdPctTxt(s.meanS, 2) : ''} | ort. tutma ${lspDur(s.hold)}\n`;
+        txt += `• kasa ${lspUsd(trd.eq[line])} (${trdPctTxt(trd.eq[line] / TRD_EQUITY0 - 1, 2)}) | en büyük düşüş ${trdPctTxt(trd.maxDD[line], 1)}\n`;
+    }
+    txt += `\nℹ️ 4S+GÜNLÜK hattında günlük trende ters olduğu için alınmayan dönüş: ${trd.skipped}`;
+    const nEst = trd.closed.filter(t => t.fe).length;
+    if (nEst) txt += `\nℹ️ ${nEst} işlemde fonlama verisi alınamadı, sabit tahmin kullanıldı (etkisi küçüktür).`;
+    txt += `\n\n📚 <b>Geri test referansı</b> (2021-2026, 85 coin, yalnız bugünkü coinler: olduğundan iyimser olabilir)\n• GÜNLÜK: 2.561 işlem, kazanma %39.7, tipik (ortadaki) işlem −%6.9, ortalama +%5.8; en iyi %1'lik işlemler çıkınca +%0.8. Eşit ağırlıklı portföy yıllık ≈ +%8, en büyük düşüş −%64.\n• 4S+GÜNLÜK (yalnız son 2 yıl): işlem başına ortalama +%0.5; fark istatistiksel olarak kanıtlanmış değil ve işlemlerin %70'i kısa (o dönem coinler çöktü).`;
+    txt += trd.closed.length < 50 ? `\n\n⚠️ <i>${trd.closed.length} kapanmış işlem çok az: kazanma oranı ve ortalama şansla büyük oynar. En az 50 işlem, güvenli yargı için aylar gerekir.</i>` : `\n\n<i>50+ işlem oldu; yine de ortalamanın birkaç büyük işleme bağlı olup olmadığına (yukarıdaki "en iyi işlemler çıkarılınca" satırı) bakın.</i>`;
+    return txt;
+}
+
+async function trdHandleCommand(rawTxt, msgId) {
+    try {
+        const parts = normalizeCommandText(rawTxt).split(/\s+/).filter(Boolean);
+        const sub = parts[1] || 'durum';
+        if (sub === 'durum') return sendTelegramMessage(await trdStatusText(), msgId);
+        if (sub === 'acik') return sendTelegramMessage(await trdOpenText(), msgId);
+        if (sub === 'rapor') return sendTelegramMessage(trdReportText(), msgId);
+        if (sub === 'son') return sendTelegramMessage(trdLastText(), msgId);
+        if (sub === 'dosya') {
+            if (!trd) return sendTelegramMessage(`📈 Kayıt yok. Başlatmak için: <b>/trend baslat</b>`, msgId);
+            const res = await sendTelegramDocument('trend_deneme.json', JSON.stringify(trd), `📈 Trend denemesi kaydı (${trd.closed.length} kapanmış işlem)`, msgId);
+            if (!res) return sendTelegramMessage(`⚠️ Dosya gönderilemedi, birazdan tekrar deneyin.`, msgId);
+            return;
+        }
+        if (sub === 'baslat') {
+            if (trdBusy) return sendTelegramMessage(`⏳ Tarama şu anda sürüyor, birkaç dakika sonra <b>/trend</b> yazın.`, msgId);
+            if (trd && trd.active) return sendTelegramMessage(`✅ Trend denemesi zaten çalışıyor. Durum için: <b>/trend</b>`, msgId);
+            if (trd && trd.fresh) trd = null;                                 // sıfırlamadan sonra: izleme başlangıcı şimdiye alınır
+            const fresh = !trd;
+            if (!trd) trd = trdNewState();
+            trd.active = true; trdRetryAt = 0; trdFailCount = 0; trdRestoreFailed = false; trd.dirty = true;
+            if (fresh) trd.announced = false;
+            trdSaveLocal();
+            trdBackupToTelegram('💾 Trend denemesi yedeği (başlatıldı)').catch(() => {});
+            return sendTelegramMessage(`▶️ <b>Trend denemesi ${fresh ? 'başlatılıyor' : 'yeniden başlatılıyor'}.</b>${fresh ? ' Başlangıç mesajı birazdan gelecek.' : '\n<i>Duraklatma sırasında olan dönüşler bir sonraki taramada geriye dönük işlenir.</i>'}`, msgId);
+        }
+        if (sub === 'durdur') {
+            if (!trd || !trd.active) return sendTelegramMessage(`ℹ️ Trend denemesi zaten çalışmıyor.`, msgId);
+            trd.active = false; trd.dirty = true; trdSaveLocal();
+            trdBackupToTelegram('💾 Trend denemesi yedeği (durduruldu)').catch(() => {});
+            return sendTelegramMessage(`⏸ <b>Trend denemesi durduruldu.</b> Kayıtlar silinmedi. Devam etmek için: <b>/trend baslat</b>`, msgId);
+        }
+        if (sub === 'sifirla') {
+            if (trdBusy) return sendTelegramMessage(`⏳ Tarama şu anda sürüyor, birkaç dakika sonra tekrar deneyin.`, msgId);
+            if (parts[2] !== 'evet') return sendTelegramMessage(`⚠️ Bu komut trend denemesinin <b>tüm kaydını siler</b> (işlemler, sanal kasalar). Emin iseniz: <b>/trend sifirla evet</b>`, msgId);
+            trd = trdNewState(); trd.active = false; trd.fresh = true;       // 'baslat' demeden izleme başlamaz; başlangıç noktası baslat anında yenilenir
+            trdSaveLocal();
+            trdBackupToTelegram('💾 Trend denemesi yedeği (sıfırlandı)').catch(() => {});
+            return sendTelegramMessage(`🗑 Trend denemesi kaydı silindi. Yeni deneme için: <b>/trend baslat</b>`, msgId);
+        }
+        return sendTelegramMessage(`📈 <b>TREND DENEMESİ (kâğıt üstü) KOMUTLARI</b>\n• <b>/trend</b> : durum ve sanal kasalar\n• <b>/trend acik</b> : açık pozisyonlar\n• <b>/trend rapor</b> : istatistik ve geri test referansı\n• <b>/trend son</b> : son kapanan işlemler\n• <b>/trend dosya</b> : kaydı dosya olarak gönderir\n• <b>/trend durdur</b> / <b>/trend baslat</b> : duraklat / devam\n• <b>/trend sifirla evet</b> : tüm kaydı siler\n\n<i>Gerçek işlem açmaz, borsa anahtarı kullanmaz; canlı sinyal sistemine dokunmaz.</i>`, msgId);
+    } catch (e) {
+        console.error('Trend komut hatası:', e && e.message);
+        return sendTelegramMessage(`⚠️ Komut işlenirken hata oluştu, tekrar deneyin.`, msgId).catch(() => {});
+    }
+}
+
+function trdDebugState() { return trd; }
+
+// ==========================================
 // 9. ANA ÇALIŞTIRICI, KAPANIŞTA YEDEKLEME
 // ==========================================
 let shuttingDown = false;
@@ -4583,8 +5337,13 @@ async function gracefulShutdown(sig) {
     try {
         saveLocalFileOnly();
         lspSaveLocal();
+        trdSaveLocal();
         flushSignalLog();
-        await Promise.race([Promise.all([lspFlushBackup(), backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği').then(() => syncStateToTelegramCloud({ final: true }))]), sleep(9000)]);
+        // Önce bütün yedek belgeleri (sinyal kaydı, /ls, /trend), SONRA bulut hafızanın son yazımı: hafıza en yeni dosya kimliklerini taşısın
+        await Promise.race([(async () => {
+            await Promise.all([lspFlushBackup(), trdFlushBackup(), backupSignalLogToTelegram('💾 Deploy öncesi otomatik sinyal kaydı yedeği')]);
+            await syncStateToTelegramCloud({ final: true });
+        })(), sleep(9000)]);
     } catch (e) {}
     process.exit(0);
 }
@@ -4598,8 +5357,11 @@ async function bootSequence() {
     const restored = await restoreFromTelegramCloudOnStartup();
     const logRestored = await restoreSignalLogFromFileId(logBackupFileId);
     if (logRestored > 0) console.log(`📝 Sinyal kaydı yedekten geri yüklendi: ${logRestored} kayıt`);
-    if (cloudWritesBlocked) lspInitDeferred = true;          // hafıza çözülünce başlatılır
-    else { try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); } }
+    if (cloudWritesBlocked) { lspInitDeferred = true; trdInitDeferred = true; }          // hafıza çözülünce başlatılır
+    else {
+        try { await lspInit(); } catch (e) { console.error('Kâğıt üstü test başlatma hatası:', e && e.message); }
+        try { await trdInit(); } catch (e) { console.error('Trend denemesi başlatma hatası:', e && e.message); }
+    }
     const domInit = await checkDominanceCondition();
 
     if (restored) {
@@ -4620,6 +5382,7 @@ async function runLoop() {
     if (TOKEN_MISSING) return;
     await bootSequence();
     setInterval(() => { lspTick().catch(() => {}); }, 60 * 1000);
+    setInterval(() => { trdTick().catch(() => {}); }, 60 * 1000);
     setInterval(() => { cloudDegradedTick().catch(() => {}); }, 60 * 1000);
     setTimeout(() => { ensureCloudPin().catch(() => {}); }, 2 * 60 * 1000);
     setInterval(() => { ensureCloudPin().catch(() => {}); }, 10 * 60 * 1000);
