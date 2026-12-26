@@ -2293,7 +2293,7 @@ async function handleSingleTelegramCommand(message) {
     }
 
     if (normTxt === 'yardim' || normTxt === '/yardim' || normTxt === 'komutlar' || normTxt === '/komutlar') {
-        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• <b>/trend</b> : Günlük trend şeridi (SuperTrend) kâğıt üstü denemesi, gerçek işlem açmaz: <b>/trend acik</b>, <b>/trend rapor</b>, <b>/trend son</b>, <b>/trend dosya</b>, <b>/trend durdur</b>. Herhangi bir coinin trend grafiği (resim): <b>/trend truth</b>, 4 saatlik: <b>/trend truth 4s</b>. Yeni AL/SAT girişinde özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
+        return sendTelegramMessage(`🤖 <b>KOMUT LİSTESİ:</b>\n\n• <b>/acik</b> : Açık işlemleri anında listeler.\n• <b>/dominans</b> : Canlı BTC.D, ETH.D ve Altcoin Para Akışı raporunu gösterir.\n• <b>/kalkan 8 12</b> : Tek yön ve toplam açık işlem sınırını günceller.\n• <b>/kapat coin</b> : İşlemi kapatır ve kasaya ekler (Örn: <code>/kapat gmx</code> veya <code>/kapat hepsi</code>).\n• <b>/bakiye 1000</b> : Kasayı istediğiniz tutara günceller.\n• <b>/kasa</b> : Bileşik kasa raporunu ve yeni marjin oranlarını gösterir.\n• <b>/yedek</b> : Açık işlemleri ve kasayı buluta yedekler.\n• <b>/yukle</b> : ☁️ hafıza mesajına yanıt olarak yazın; kasayı ve açık işlemleri o yedekten geri yükler.\n• <b>/karne</b> : Coin performans karnesini gösterir.\n• <b>/karantina</b> : Cezalı coinleri gösterir.\n• <b>/sifirla</b> : Kasayı $1000 yapar.\n• <b>/dip /tepe</b> : Taramalar.\n• <b>/filtre</b> : Hangi filtre kazandırıyor raporu.\n• <b>/log</b> : Sinyal kaydını dosya olarak gönderir.\n• <b>/backtest</b> : Geçmiş 6 ayda sinyal kurallarını sınar, rastgele girişle kıyaslar (<b>/backtest 12</b> = 12 ay, <b>/backtest iptal</b> = durdur).\n• <b>/veri</b> : Geçmiş fiyat, fonlama, açık pozisyon ve uzun/kısa verisini dosya olarak gönderir (<b>/veri iptal</b> = durdur).\n• <b>/ls</b> : Kalabalık tersleme kâğıt üstü testi (gerçek işlem açmaz): <b>/ls liste</b>, <b>/ls rapor</b>, <b>/ls dosya</b>, <b>/ls durdur</b>.\n• <b>/trend</b> : Günlük trend şeridi (SuperTrend) kâğıt üstü denemesi, gerçek işlem açmaz: <b>/trend acik</b>, <b>/trend rapor</b>, <b>/trend son</b>, <b>/trend dosya</b>, <b>/trend durdur</b>. Herhangi bir coinin trend grafiği (resim): <b>/trend truth</b>, 4 saatlik: <b>/trend truth 4s</b>, ek çizgili (pivot, kanal, destek/direnç): <b>/trend truth detay</b>. Yeni AL/SAT girişinde özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n• Adı <b>sinyal_log</b> ile başlayan .json dosyasını gruba atmanız yeterli, kayıt otomatik geri yüklenir.\n• <b>/analiz coin</b> veya sadece coin adı: Özel analiz.`, msgId);
     }
 
     let targetCoin = null;
@@ -5340,13 +5340,16 @@ async function trdHandleCommand(rawTxt, msgId) {
             trdBackupToTelegram('💾 Trend denemesi yedeği (sıfırlandı)').catch(() => {});
             return sendTelegramMessage(`🗑 Trend denemesi kaydı silindi. Yeni deneme için: <b>/trend baslat</b>`, msgId);
         }
-        if (sub !== 'yardim' && sub !== 'help' && sub !== 'komutlar') {                  // başka bir kelime: coin adı olabilir -> grafik
-            const gTok = (sub === 'grafik' || sub === 'chart') ? parts[2] : sub;
-            const gTf = (sub === 'grafik' || sub === 'chart') ? parts[3] : parts[2];
+        if (sub !== 'yardim' && sub !== 'help' && sub !== 'komutlar' && !CHT_DETAIL_RE.test(sub)) {   // başka bir kelime: coin adı olabilir -> grafik ('/trend detay' coin yazılmamış: yardım)
+            const isG = (sub === 'grafik' || sub === 'chart');
+            const gTok = isG ? parts[2] : sub;
+            const gRest = parts.slice(isG ? 3 : 2);                                      // coinden sonraki sözcükler: 4s ve/veya detay (sırası önemsiz)
+            const gTf = gRest.find(x => CHT_TF_RE.test(x));
+            const gDetail = gRest.some(x => CHT_DETAIL_RE.test(x));
             const gBase = chtCoinToken(gTok);
-            if (gBase) return chtCommand(gBase, gTf, msgId);
+            if (gBase) return chtCommand(gBase, gTf, msgId, gDetail);
         }
-        return sendTelegramMessage(`📈 <b>TREND DENEMESİ (kâğıt üstü) KOMUTLARI</b>\n• <b>/trend</b> : durum ve sanal kasalar\n• <b>/trend acik</b> : açık pozisyonlar\n• <b>/trend rapor</b> : istatistik ve geri test referansı\n• <b>/trend son</b> : son kapanan işlemler\n• <b>/trend dosya</b> : kaydı dosya olarak gönderir\n• <b>/trend durdur</b> / <b>/trend baslat</b> : duraklat / devam\n• <b>/trend sifirla evet</b> : tüm kaydı siler\n• <b>/trend truth</b> : istediğiniz coinin trend grafiği (resim). Coin adını değiştirin; 4 saatlik için: <b>/trend truth 4s</b>\n• Yeni AL/SAT girişi olunca özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n\n<i>Gerçek işlem açmaz, borsa anahtarı kullanmaz; canlı sinyal sistemine dokunmaz.</i>`, msgId);
+        return sendTelegramMessage(`📈 <b>TREND DENEMESİ (kâğıt üstü) KOMUTLARI</b>\n• <b>/trend</b> : durum ve sanal kasalar\n• <b>/trend acik</b> : açık pozisyonlar\n• <b>/trend rapor</b> : istatistik ve geri test referansı\n• <b>/trend son</b> : son kapanan işlemler\n• <b>/trend dosya</b> : kaydı dosya olarak gönderir\n• <b>/trend durdur</b> / <b>/trend baslat</b> : duraklat / devam\n• <b>/trend sifirla evet</b> : tüm kaydı siler\n• <b>/trend truth</b> : istediğiniz coinin trend grafiği (resim). Coin adını değiştirin; 4 saatlik için: <b>/trend truth 4s</b>\n• <b>/trend truth detay</b> : aynı grafik, TradingView benzeri ek çizgilerle (pivot seviyeleri, turuncu EMA zarfı, sarı kanal, destek/direnç)\n• Yeni AL/SAT girişi olunca özetin ardından en fazla 3 coinin grafiği kendiliğinden gelir.\n\n<i>Gerçek işlem açmaz, borsa anahtarı kullanmaz; canlı sinyal sistemine dokunmaz.</i>`, msgId);
     } catch (e) {
         console.error('Trend komut hatası:', e && e.message);
         return sendTelegramMessage(`⚠️ Komut işlenirken hata oluştu, tekrar deneyin.`, msgId).catch(() => {});
@@ -5359,6 +5362,8 @@ function trdDebugState() { return trd; }
 // 14. GRAFİK RESMİ (/trend coin): bağımlılıksız PNG çizici
 // ==========================================
 // TradingView'e benzeyen koyu grafik: mumlar, SuperTrend şeridi, AL/SAT etiketleri, EMA200 ve Stokastik RSI paneli.
+// Yerleşim: üstte 3 satır (ad + kalan süre, A/Y/D/K, gösterge açıklaması), altında grafik; yazılar grafiğin içine binmez, çizgiler panel dışına taşmaz (kırpma kutusu).
+// "Detay" görünümü (/trend coin detay) ek katmanlar ekler: aylık/haftalık pivot seviyeleri, EMA 10 zarfı (turuncu), eğim kanalı (sarı), yakın tepe-dip destek/direnç.
 // Yalnız Node'un kendi zlib'i kullanılır; dış paket yok. Yazı: gömülü harf atlası (Inter yazı tipi, SIL OFL lisansı).
 // Saf çizim: ağ ve dosya kullanmaz; aynı girdi her zaman aynı resmi verir (test edilebilir).
 const CHT_FONT_B64 = [
@@ -5819,7 +5824,8 @@ const CHT_W = 1280, CHT_H = 800;
 const CHT_MON = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 const CHT_COL = {
     bg: '#0e1013', grid: '#1b1f25', gridV: '#15181d', axis: '#2b3038', txt: '#e7e9ec', dim: '#8d949e', dark: '#0b0d10',
-    up: '#3ddc97', dn: '#ef5350', ema: '#b388ff', k: '#4c9aff', d: '#ff8a3d'
+    up: '#3ddc97', dn: '#ef5350', ema: '#b388ff', k: '#4c9aff', d: '#ff8a3d',
+    piv: '#4f8fd6', env: '#ffa53a', chan: '#ffd83a'
 };
 let chtFontCache = null;
 
@@ -5842,6 +5848,8 @@ function chtCanvas(w, h, bg) {
 
 function chtPut(cv, x, y, col, a) {
     if (x < 0 || y < 0 || x >= cv.w || y >= cv.h || !(a > 0)) return;
+    const q = cv.clip;
+    if (q && (x < q[0] || x >= q[2] || y < q[1] || y >= q[3])) return;     // kırpma kutusu: [x0, y0, x1, y1)
     const i = (y * cv.w + x) * 3, b = cv.buf;
     if (a >= 1) { b[i] = col[0]; b[i + 1] = col[1]; b[i + 2] = col[2]; return; }
     b[i] = Math.round(b[i] + (col[0] - b[i]) * a);
@@ -6070,16 +6078,99 @@ function chtSpread(items, gap, lo, hi) {
     return a;
 }
 
+// ---------- Ek hesaplar (yalnız "detay" görünümü ve kalan süre yazısı için) ----------
+// Kalan süreyi okunur yazar: "2 sa 31 dk", "42 dk", "1 gün 3 sa"
+function chtFmtDur(ms) {
+    const m = Math.max(1, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    if (d > 0) return d + ' gün ' + h + ' sa';
+    if (h > 0) return h + ' sa ' + mm + ' dk';
+    return mm + ' dk';
+}
+
+// Dönem anahtarı: 'M' = takvim ayı (UTC), 'W' = hafta (pazartesi 00:00 UTC'de başlar; 1970-01-05 bir pazartesiydi)
+function chtPeriodKey(t, mode) {
+    if (mode === 'M') { const d = new Date(t); return d.getUTCFullYear() * 12 + d.getUTCMonth(); }
+    return Math.floor((t - 345600000) / 604800000);
+}
+function chtPeriodStart(key, mode) {
+    return mode === 'M' ? Date.UTC(Math.floor(key / 12), key % 12, 1) : key * 604800000 + 345600000;
+}
+
+// Klasik pivot seviyeleri: bir dönemin seviyeleri, bir önceki dönemin en yüksek / en düşük / kapanış değerinden hesaplanır.
+// Dönüş: [{ k0, k1, edge, lv:{P,R1,R2,R3,S1,S2,S3} }]  (k: görünen aralıktaki mum sırası, s0 = ilk görünen çubuk; edge: son dönem, sağ kenara uzar)
+function chtPivotSegs(bars, live, mode, s0) {
+    const n = bars.t.length, m = n + (live ? 1 : 0), per = [];
+    for (let i = 0; i < m; i++) {
+        const cl = i < n;
+        const t = cl ? bars.t[i] : live.t, h = cl ? bars.h[i] : live.h, l = cl ? bars.l[i] : live.l, c = cl ? bars.c[i] : live.c;
+        const key = chtPeriodKey(t, mode), last = per[per.length - 1];
+        if (last && last.key === key) { if (h > last.H) last.H = h; if (l < last.L) last.L = l; last.C = c; last.i1 = i; }
+        else per.push({ key, i0: i, i1: i, H: h, L: l, C: c, t0: t });
+    }
+    const out = [];
+    for (let q = 1; q < per.length; q++) {
+        const cur = per[q], prv = per[q - 1];
+        if (cur.i1 < s0) continue;
+        if (q === 1 && prv.t0 > chtPeriodStart(prv.key, mode)) continue;        // veri dönemin ortasından başlıyorsa ilk dönem eksiktir: ondan seviye çıkarılmaz
+        const H = prv.H, L = prv.L, C = prv.C, P = (H + L + C) / 3;
+        out.push({ k0: Math.max(cur.i0, s0) - s0, k1: cur.i1 - s0, edge: q === per.length - 1, lv: { P, R1: 2 * P - L, S1: 2 * P - H, R2: P + (H - L), S2: P - (H - L), R3: H + 2 * (P - L), S3: L - 2 * (H - P) } });
+    }
+    return out;
+}
+
+// Destek / direnç: son mumlarda sol ve sağ 5 mumdan daha yüksek tepe (veya daha alçak dip) noktaları. Fiyatın üstündekiler direnç, altındakiler destek;
+// birbirine %1.5'ten yakın olanlar tek sayılır; her yönden en yakın maxEach tanesi alınır. Dönüş: [{ v, k, side:'R'|'S' }] (k: görünen aralıktaki mum sırası)
+function chtSwingLevels(bars, s0, price, maxEach = 2, L = 5, R = 5) {
+    const n = bars.t.length, cand = [];
+    for (let i = Math.max(s0, L); i <= n - 1 - R; i++) {
+        let isH = true, isL = true;
+        for (let j = 1; j <= L && (isH || isL); j++) { if (bars.h[i - j] >= bars.h[i]) isH = false; if (bars.l[i - j] <= bars.l[i]) isL = false; }
+        for (let j = 1; j <= R && (isH || isL); j++) { if (bars.h[i + j] > bars.h[i]) isH = false; if (bars.l[i + j] < bars.l[i]) isL = false; }
+        if (isH) cand.push({ v: bars.h[i], k: i - s0 });
+        if (isL) cand.push({ v: bars.l[i], k: i - s0 });
+    }
+    const out = [];
+    for (const side of ['R', 'S']) {
+        const pool = cand.filter(c => (side === 'R' ? c.v > price : c.v < price)).sort((a, b) => Math.abs(a.v - price) - Math.abs(b.v - price) || b.k - a.k);
+        const kept = [];
+        for (const c of pool) {
+            if (kept.length >= maxEach) break;
+            if (kept.some(q => Math.abs(q.v - c.v) / price < 0.015)) continue;
+            kept.push(c);
+        }
+        for (const c of kept) out.push({ v: c.v, k: c.k, side });
+    }
+    return out;
+}
+
+// Doğrusal regresyon kanalı: görünen kapanışlara en küçük kareler doğrusu; k kat standart sapma yukarı ve aşağı. j = 0 ilk görünen mum.
+function chtRegChannel(bars, s0, k = 2) {
+    const n = bars.t.length, m = n - s0;
+    if (m < 10) return null;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let j = 0; j < m; j++) { const y = bars.c[s0 + j]; sx += j; sy += y; sxx += j * j; sxy += j * y; }
+    const den = m * sxx - sx * sx;
+    if (!(den > 0)) return null;
+    const b = (m * sxy - sx * sy) / den, a = (sy - b * sx) / m;
+    let ss = 0;
+    for (let j = 0; j < m; j++) { const r = bars.c[s0 + j] - (a + b * j); ss += r * r; }
+    const sd = Math.sqrt(ss / m);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(sd)) return null;
+    return { a, b, sd, k };
+}
+
 // ---------- Ana çizim ----------
 // o: { name, tf, venue, bars:{t,o,h,l,c} (kapanmış), live:{t,o,h,l,c}|null, st:{dir,line}|null, ema:{name,arr}|null, stoch:{k,d}|null,
-//      step (ms), show, stamp, fmt, note }
+//      step (ms), show, stamp, fmt, note, now (ms: "kapanışa kalan süre" yazısı için),
+//      detail: { env:{hi,lo}|null, channel:{a,b,sd,k}|null, pivots:{label,segs}|null, levels:[{v,k,side}]|null } | null  (yoksa sade grafik) }
 function chtRenderChart(o) {
     const C = {}; for (const k of Object.keys(CHT_COL)) C[k] = chtHex(CHT_COL[k]);
     const fmt = o.fmt || chtFmtDefault;
     const cv = chtCanvas(CHT_W, CHT_H, C.bg);
     const bars = o.bars, n = bars.t.length, live = o.live || null;
+    const det = o.detail || null;
     const px0 = 14, px1 = CHT_W - 112;
-    const mTop = 92, mBot = 520, sTop = 552, sBot = 706, tAxisY = 736, footY = 784;
+    const mTop = 104, mBot = 520, sTop = 552, sBot = 706, tAxisY = 736, footY = 784;
     const show = Math.max(1, Math.min(o.show || 90, n)), s0 = n - show;
     const total = show + (live ? 1 : 0);
     const slots = Math.max(total, 50) + 4;
@@ -6100,13 +6191,15 @@ function chtRenderChart(o) {
     lo = eLo - padV; hi = eHi + padV;
     const yOf = (v) => mTop + (hi - v) / (hi - lo) * (mBot - mTop);
     const inMain = (y) => y >= mTop - 40 && y <= mBot + 40;
+    const levels = det && Array.isArray(det.levels) ? det.levels.filter(q => Number.isFinite(q.v) && q.v > lo && q.v < hi) : [];
 
-    // --- sağ eksen etiket kutuları (son fiyat, SuperTrend, EMA): önce konumlar, tik yazıları çarpışırsa atlanır ---
+    // --- sağ eksen etiket kutuları (son fiyat, SuperTrend, EMA, destek/direnç): önce konumlar, tik yazıları çarpışırsa atlanır ---
     const lastB = item(total - 1), lastCol = lastB.c >= lastB.o ? C.up : C.dn;
     const yLast = yOf(lastB.c), iLast = n - 1;
     const axTags = [{ y: yLast, text: fmt(lastB.c), col: lastCol, id: 'last' }];
     if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) axTags.push({ y: yOf(st.line[iLast]), text: fmt(st.line[iLast]), col: runColOf(st.dir[iLast]), id: 'st' });
     if (ema && Number.isFinite(ema[iLast]) && inMain(yOf(ema[iLast]))) axTags.push({ y: yOf(ema[iLast]), text: fmt(ema[iLast]), col: C.ema, id: 'ema' });
+    for (const q of levels) axTags.push({ y: yOf(q.v), text: fmt(q.v), col: q.side === 'R' ? C.dn : C.up, id: 'lv' });
     const axPlaced = chtSpread(axTags.filter(t => t.y >= mTop && t.y <= mBot).map(t => ({ ...t })), 28, mTop + 14, mBot - 14);
 
     // --- ızgara ve sağ eksen (ana panel) ---
@@ -6145,9 +6238,35 @@ function chtRenderChart(o) {
             if (fits(withMon)) vis[0].text = withMon.text;
         }
         for (const lb of vis) {
-            const w = chtTextWidth(lb.text, lb.bold ? 'b18' : 'r18');
             chtRect(cv, Math.round(lb.x) - 0.5, mTop + 1, Math.round(lb.x) + 0.5, sBot - 1, C.gridV, 1);
             chtText(cv, lb.text, lb.x, tAxisY, lb.bold ? 'b18' : 'r18', lb.bold ? C.txt : C.dim, 'c');
+        }
+    }
+
+    // ===== ana panelin içi: çizgiler panelin dışına taşmaz =====
+    cv.clip = [px0, mTop + 1, px1, mBot];
+
+    // [detay] pivot çizgileri (ince, en altta); etiketleri mumlardan sonra yazılır
+    const pivLabels = [];
+    if (det && det.pivots) {
+        for (const sg of det.pivots.segs) {
+            const xa = sg.k0 <= 0 ? px0 : cxOf(sg.k0) - slotW / 2;
+            const xb = sg.edge ? px1 - 1 : cxOf(sg.k1) + slotW / 2;
+            for (const key of ['R3', 'R2', 'R1', 'P', 'S1', 'S2', 'S3']) {
+                const v = sg.lv[key];
+                if (!(v > lo && v < hi)) continue;
+                const y = yOf(v);
+                chtRect(cv, xa, Math.round(y) - 0.5, xb, Math.round(y) + 0.5, C.piv, key === 'P' ? 0.95 : 0.7);
+                if (xb - xa >= 70) pivLabels.push({ text: key, x: xb - 6, y: Math.round(y) });
+            }
+        }
+    }
+    // [detay] regresyon kanalı (sarı, iki çizgi)
+    if (det && det.channel) {
+        const ch = det.channel, jEnd = total - 1 + 2;
+        for (const sg of [1, -1]) {
+            const f = (j) => ch.a + ch.b * j + sg * ch.k * ch.sd;
+            chtLine(cv, cxOf(0), yOf(f(0)), cxOf(jEnd), yOf(f(jEnd)), 2.4, C.chan, 0.9);
         }
     }
 
@@ -6178,6 +6297,25 @@ function chtRenderChart(o) {
             if (!inMain(ya) && !inMain(yb)) continue;
             chtLine(cv, cxOf(k - 1), ya, cxOf(k), yb, 3, C.ema, 0.95);
         }
+    }
+
+    // [detay] EMA zarfı: en yüksek ve en düşük fiyatların 10'luk EMA'sı (turuncu)
+    if (det && det.env) {
+        for (const arr of [det.env.hi, det.env.lo]) {
+            for (let k = 1; k < show; k++) {
+                const i = s0 + k, j = i - 1;
+                if (!Number.isFinite(arr[i]) || !Number.isFinite(arr[j])) continue;
+                const ya = yOf(arr[j]), yb = yOf(arr[i]);
+                if (!inMain(ya) && !inMain(yb)) continue;
+                chtLine(cv, cxOf(k - 1), ya, cxOf(k), yb, 2.2, C.env, 0.95);
+            }
+        }
+    }
+
+    // [detay] destek / direnç: tepe veya dip mumundan sağ kenara noktalı çizgi
+    for (const q of levels) {
+        const y = Math.round(yOf(q.v)), xa = Math.max(px0, cxOf(q.k) - 4);
+        chtDashH(cv, y, xa, px1, 3, 5, 1.6, q.side === 'R' ? C.dn : C.up, 0.85);
     }
 
     // --- mumlar ---
@@ -6243,8 +6381,27 @@ function chtRenderChart(o) {
         }
     }
 
-    // --- son fiyat çizgisi ve sağ eksen etiketleri (son fiyat dolu kutu; SuperTrend ve EMA değerleri içi boş kutu) ---
+    // [detay] pivot etiketleri (R1, P, S1 ...): okunur kalsın diye arkası hafif koyulur
+    for (const lb of pivLabels) {
+        const w = chtTextWidth(lb.text, 'r15');
+        chtRect(cv, lb.x - w - 4, lb.y - 19, lb.x + 4, lb.y - 3, C.bg, 0.8);
+        chtText(cv, lb.text, lb.x, lb.y - 6, 'r15', C.piv, 'r');
+    }
+
+    // --- son fiyat çizgisi ---
     chtDashH(cv, yLast, cxOf(total - 1) + 4, px1, 4, 4, 1.2, lastCol, 0.8);
+    // fiyat aralığı dışında kalan şerit için küçük bilgi oku
+    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) {
+        const yl = yOf(st.line[iLast]);
+        if (yl < mTop || yl > mBot) {
+            const up = yl < mTop;
+            chtText(cv, (up ? '▲ ' : '▼ ') + 'çizgi ' + fmt(st.line[iLast]), px1 - 10, up ? mTop + 24 : mBot - 12, 'b18', runColOf(st.dir[iLast]), 'r');
+        }
+    }
+    if (o.note) chtText(cv, o.note, px0 + 12, mBot - 12, 'r18', C.dim, 'l');
+    cv.clip = null;
+
+    // --- sağ eksen etiketleri (son fiyat dolu kutu; SuperTrend, EMA ve seviye değerleri içi boş kutu) ---
     for (const t of axPlaced) {
         const bx0 = px1 + 3, bx1 = CHT_W - 4;
         if (t.id === 'last') {
@@ -6254,14 +6411,6 @@ function chtRenderChart(o) {
             chtRRect(cv, bx0, t.y - 14, bx1, t.y + 14, 5, t.col, 1);
             chtRRect(cv, bx0 + 2, t.y - 12, bx1 - 2, t.y + 12, 3, C.bg, 1);
             chtText(cv, t.text, (bx0 + bx1) / 2, t.y + 6, 'b18', t.col, 'c');
-        }
-    }
-    // fiyat aralığı dışında kalan şerit için küçük bilgi oku
-    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) {
-        const yl = yOf(st.line[iLast]);
-        if (yl < mTop || yl > mBot) {
-            const up = yl < mTop;
-            chtText(cv, (up ? '▲ ' : '▼ ') + 'çizgi ' + fmt(st.line[iLast]), px1 - 10, up ? mTop + 24 : mBot - 12, 'b18', runColOf(st.dir[iLast]), 'r');
         }
     }
 
@@ -6303,35 +6452,37 @@ function chtRenderChart(o) {
         }
     }
 
-    // --- başlık ---
+    // --- başlık (3 satır): ad + borsa | A Y D K değişim | gösterge açıklamaları. Hiçbiri grafiğin içine binmez. ---
     {
         let x = px0 + 4;
-        x += chtText(cv, o.name, x, 38, 'b26', C.txt, 'l') + 14;
-        chtText(cv, '· ' + o.tf + ' · ' + o.venue, x, 38, 'r18', C.dim, 'l');
+        x += chtText(cv, o.name, x, 34, 'b26', C.txt, 'l') + 14;
+        chtText(cv, '· ' + o.tf + ' · ' + o.venue, x, 34, 'r18', C.dim, 'l');
+        if (live) {                                              // sağ üst: son mumun açık olduğu ve ne zaman kapanacağı
+            let t2 = 'Son mum henüz kapanmadı (içi boş)';
+            const rem = Number.isFinite(o.now) && o.step > 0 ? (live.t + o.step) - o.now : NaN;
+            if (rem > 0) t2 += ' · kapanışa ' + chtFmtDur(rem);
+            chtText(cv, t2, px1, 34, 'r18', C.dim, 'r');
+        }
         const b = lastB, chg = (b.c / b.o - 1) * 100;
         const col = b.c >= b.o ? C.up : C.dn;
         let hx = px0 + 4;
-        const pair = (lab, val, c2) => { hx += chtText(cv, lab, hx, 70, 'r18', C.dim, 'l') + 6; hx += chtText(cv, val, hx, 70, 'r18', c2, 'l') + 16; };
+        const pair = (lab, val, c2) => { hx += chtText(cv, lab, hx, 62, 'r18', C.dim, 'l') + 6; hx += chtText(cv, val, hx, 62, 'r18', c2, 'l') + 16; };
         pair('A', fmt(b.o), col); pair('Y', fmt(b.h), col); pair('D', fmt(b.l), col); pair('K', fmt(b.c), col);
-        chtText(cv, (chg >= 0 ? '+' : '−') + Math.abs(chg).toFixed(2) + '%', hx, 70, 'b18', col, 'l');
-        // gösterge açıklamaları (ana panelin sol üstü)
-        let ly = mTop + 24, lx = px0 + 12;
-        const legend = [];
+        chtText(cv, (chg >= 0 ? '+' : '−') + Math.abs(chg).toFixed(2) + '%', hx, 62, 'b18', col, 'l');
+        // gösterge açıklamaları
+        let lx = px0 + 4;
+        const ly = 90, legend = [];
         if (st && st.dir[iLast]) legend.push({ col: runColOf(st.dir[iLast]), text: 'SuperTrend (10, 3)' });
         if (ema && o.ema.name) legend.push({ col: C.ema, text: o.ema.name });
-        let legW = 0;
-        for (const it of legend) legW += 30 + chtTextWidth(it.text, 'r18') + 20;
-        if (legend.length) chtRect(cv, px0 + 3, mTop + 5, px0 + 12 + legW - 8, mTop + 34, C.bg, 0.88);
+        if (det && det.env) legend.push({ col: C.env, text: 'EMA 10 zarfı' });
+        if (det && det.channel) legend.push({ col: C.chan, text: 'Kanal' });
+        if (det && det.pivots) legend.push({ col: C.piv, text: 'Pivot (' + det.pivots.label + ')' });
+        if (levels.length) legend.push({ col: C.up, col2: C.dn, text: 'Destek/direnç' });
         for (const it of legend) {
-            chtRect(cv, lx, ly - 8, lx + 22, ly - 4, it.col, 1);
-            lx += 30 + chtText(cv, it.text, lx + 30, ly, 'r18', C.dim, 'l') + 20;
+            if (it.col2) { chtRect(cv, lx, ly - 8, lx + 11, ly - 4, it.col, 1); chtRect(cv, lx + 11, ly - 8, lx + 22, ly - 4, it.col2, 1); }
+            else chtRect(cv, lx, ly - 8, lx + 22, ly - 4, it.col, 1);
+            lx += 30 + chtText(cv, it.text, lx + 30, ly, 'r18', C.dim, 'l') + 18;
         }
-        if (live) {
-            const t2 = 'Son mum henüz kapanmadı (içi boş)';
-            chtRect(cv, px0 + 3, ly + 8, px0 + 12 + chtTextWidth(t2, 'r18') + 8, ly + 36, C.bg, 0.88);
-            chtText(cv, t2, px0 + 12, ly + 28, 'r18', C.dim, 'l');
-        }
-        if (o.note) chtText(cv, o.note, px0 + 12, mBot - 12, 'r18', C.dim, 'l');
     }
 
     // --- alt bilgi ---
@@ -6342,7 +6493,9 @@ function chtRenderChart(o) {
 
 // ---------- /trend coin: grafik komutu (resim + kısa özet) ----------
 // Yalnız herkese açık mum verisini okur. Trend denemesinin kaydına, sanal kasaya ve canlı sinyal sistemine DOKUNMAZ.
-const CHT_SHOW = 90;                          // grafikte gösterilen mum sayısı
+const CHT_SHOW = 60;                          // grafikte gösterilen mum sayısı (az mum = büyük, okunur mumlar; eski sivri tepeler ölçeği bozmaz)
+const CHT_TF_RE = /^(4|4s|4h|4sa|4saat|saatlik|h)$/;             // 4 saatlik grafik isteği
+const CHT_DETAIL_RE = /^(detay|detayli|detaylı|ayrinti|ayrıntı|ayrintili|ayrıntılı)$/i;   // ek çizgili görünüm isteği (coin adlarıyla karışmasın diye kısa sözcükler yok)
 const CHT_LIMIT = 1000;                       // hesap için çekilen mum (taramayla aynı: durum taramayla uyuşsun)
 let chtBusy = false;
 
@@ -6475,9 +6628,21 @@ function sendTelegramPhoto(filename, buf, caption, replyToId = null, silent = fa
     });
 }
 
+// "Detay" görünümünün ek katmanları (yalnız çizim için; hiçbiri sinyali veya işlemi etkilemez): EMA 10 zarfı, eğim kanalı,
+// aylık (günlük grafik) / haftalık (4 saatlik grafik) pivot seviyeleri, yakın tepe-dip destek/direnç çizgileri.
+function chtDetailLayers(an, price) {
+    const s0 = an.n - Math.min(CHT_SHOW, an.n);
+    return {
+        env: { hi: chtEmaSeries(an.bars.h, 10), lo: chtEmaSeries(an.bars.l, 10) },
+        channel: chtRegChannel(an.bars, s0, 2),
+        pivots: { label: an.kind === 'D' ? 'Aylık' : 'Haftalık', segs: chtPivotSegs(an.bars, an.live, an.kind === 'D' ? 'M' : 'W', s0) },
+        levels: chtSwingLevels(an.bars, s0, price, 2)
+    };
+}
+
 // Bir coinin grafik resmini ve özet yazısını hazırlar (Telegram'a göndermez). Karşı zaman dilimini de çeker (özet yazısı için).
 // Dönüş: { n, png, caption, fname }; n < 2 ise çizilemez, png null ise çizim hatası (yazı yine hazır).
-async function chtPrepare(sym, venue, rows, kind, now) {
+async function chtPrepare(sym, venue, rows, kind, now, detail = false) {
     const an = chtAnalyze(rows, kind, now);
     if (an.n < 2) return { n: an.n, png: null, caption: null, fname: null };
     const other = kind === 'D' ? 'H' : 'D';
@@ -6486,32 +6651,38 @@ async function chtPrepare(sym, venue, rows, kind, now) {
     const anD = kind === 'D' ? an : anO, anH = kind === 'H' ? an : anO;
     const price = an.live ? an.live.c : an.bars.c[an.n - 1];
     let caption = chtCaption(sym, venue, price, anD, anH, now);
-    if (caption.replace(/<[^>]+>/g, '').length > 1000) caption = `📈 <b>${lspName(sym)}/USDT</b> · şu an <b>${formatPrice(price, price)}</b> (${venue})\n<i>Kâğıt üstü bilgi, emir değildir.</i>`;
+    const plainLen = (x) => x.replace(/<[^>]+>/g, '').length;
+    if (detail) {                                                                      // renk açıklaması sığıyorsa eklenir (sığmazsa resmin üstündeki açıklama yeter)
+        const withD = caption + `\n🔎 <i>Detay görünümü: mavi = ${kind === 'D' ? 'aylık' : 'haftalık'} pivot seviyeleri, turuncu = EMA 10 zarfı, sarı = eğim kanalı, noktalı = destek/direnç.</i>`;
+        if (plainLen(withD) <= 1000) caption = withD;
+    }
+    if (plainLen(caption) > 1000) caption = `📈 <b>${lspName(sym)}/USDT</b> · şu an <b>${formatPrice(price, price)}</b> (${venue})\n<i>Kâğıt üstü bilgi, emir değildir.</i>`;
     let png = null;
     try {
         const ema = an.n >= 200 ? { name: 'EMA 200', arr: chtEmaSeries(an.bars.c, 200) } : null;
         png = chtRenderChart({
             name: sym.replace(/USDT$/, '') + ' / USDT', tf: kind === 'D' ? 'Günlük' : '4 Saatlik', venue,
-            bars: an.bars, live: an.live, st: an.st, ema, stoch: chtStochSeries(an.bars.c), step: an.step, show: CHT_SHOW,
-            stamp: lspDate(now) + ' (TR)', fmt: (v) => formatPrice(v, price)
+            bars: an.bars, live: an.live, st: an.st, ema, stoch: chtStochSeries(an.bars.c), step: an.step, show: CHT_SHOW, now,
+            stamp: lspDate(now) + ' (TR)', fmt: (v) => formatPrice(v, price),
+            detail: detail ? chtDetailLayers(an, price) : null
         });
     } catch (e) { console.error('Grafik çizim hatası:', e && e.message); }
-    return { n: an.n, png, caption, fname: `${sym}_${kind === 'D' ? 'gunluk' : '4s'}.png` };
+    return { n: an.n, png, caption, fname: `${sym}_${kind === 'D' ? 'gunluk' : '4s'}${detail ? '_detay' : ''}.png` };
 }
 
 // /trend truth, /trend truth 4s, /trend grafik truth ...
-async function chtCommand(base, tfTok, msgId) {
+async function chtCommand(base, tfTok, msgId, detail = false) {
     if (chtBusy) return sendTelegramMessage(`⏳ Bir grafik hazırlanıyor, birkaç saniye sonra tekrar yazın.`, msgId);
     chtBusy = true;
     try {
-        const kind = /^(4|4s|4h|4sa|4saat|saatlik|h)$/.test(tfTok || '') ? 'H' : 'D';
+        const kind = CHT_TF_RE.test(tfTok || '') ? 'H' : 'D';
         const now = Date.now();
         const f = await chtFindCoin(base, kind);
         if (!f.sym) {
             if (f.net) return sendTelegramMessage(`⚠️ Borsalara şu an ulaşılamadı, birazdan tekrar deneyin.`, msgId);
             return sendTelegramMessage(`❓ <b>${btEsc(base)}</b> adında bir USDT vadeli coin bulamadım (Bybit ve Binance'e baktım). Yazımı kontrol edin.\nÖrnek: <b>/trend truth</b> (günlük grafik), <b>/trend btc 4s</b> (4 saatlik grafik)\nTüm komutların listesi: <b>/trend yardim</b>`, msgId);
         }
-        const pr = await chtPrepare(f.sym, f.venue, f.rows, kind, now);
+        const pr = await chtPrepare(f.sym, f.venue, f.rows, kind, now, !!detail);
         if (pr.n < 2) return sendTelegramMessage(`⚠️ <b>${lspName(f.sym)}</b> için yeterli mum yok (${pr.n}); grafik çizilemedi.`, msgId);
         const caption = pr.caption, png = pr.png, fname = pr.fname;
         if (!png) return sendTelegramMessage(`⚠️ Grafik resmi çizilemedi; özet:\n\n${caption}`, msgId);
