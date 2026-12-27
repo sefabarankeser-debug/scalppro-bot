@@ -6070,19 +6070,31 @@ function chtFmtDefault(val) {
 
 // Etiket kutularının üst üste binmesini önler (y merkezleri; en az gap aralık)
 function chtSpread(items, gap, lo, hi) {
-    const a = items.slice().sort((p, q) => p.y - q.y);
-    for (let i = 1; i < a.length; i++) if (a[i].y - a[i - 1].y < gap) a[i].y = a[i - 1].y + gap;
-    if (a.length && a[a.length - 1].y > hi) {
-        a[a.length - 1].y = hi;
-        for (let i = a.length - 2; i >= 0; i--) if (a[i + 1].y - a[i].y < gap) a[i].y = a[i + 1].y - gap;
+    // Kutular birbirine en az gap piksel uzakta olsun, [lo, hi] içinde kalsın ve toplam kayma (kareler toplamı) en az olsun:
+    // z = y - sıra*gap yapılınca sorun "z azalmayan olsun" sorusuna döner (komşu ihlalleri birleştirme yöntemiyle çözülür), sonra sınırlara kırpılır.
+    // Böylece yakın iki kutu (K ve D) tek tarafa değil, eşit miktarda iki yana açılır; kutular özgün nesneleri bozmaz (kopya döner, y0 = gerçek seviye).
+    const a = items.map(t => Object.assign({}, t, { y0: t.y })).sort((p, q) => p.y - q.y);
+    const n = a.length;
+    if (!n) return a;
+    const blocks = [];
+    for (let i = 0; i < n; i++) {
+        blocks.push({ sum: a[i].y - i * gap, cnt: 1, i0: i });
+        while (blocks.length > 1 && blocks[blocks.length - 2].sum / blocks[blocks.length - 2].cnt > blocks[blocks.length - 1].sum / blocks[blocks.length - 1].cnt) {
+            const q = blocks.pop(), p = blocks[blocks.length - 1]; p.sum += q.sum; p.cnt += q.cnt;
+        }
     }
-    if (a.length && a[0].y < lo) a[0].y = lo;
+    const top = hi - (n - 1) * gap;                                  // en üstteki kutunun en büyük değeri (en alttaki kutu hi'yi aşmasın)
+    for (const bl of blocks) {
+        const m = Math.min(Math.max(bl.sum / bl.cnt, lo), Math.max(top, lo));
+        for (let j = bl.i0; j < bl.i0 + bl.cnt; j++) a[j].y = m + j * gap;
+    }
     return a;
 }
 
 // Sağ eksen kutularını yerleştirir. items önem sırasındadır: ilki (son fiyat) olduğu yerde kalır. Her kutu kendi seviyesine en yakın boş yere konur:
-// diğer kutulara en az gap piksel uzakta, kendi seviyesinden en çok maxD piksel kayık, [lo, hi] aralığında (eşit uzaklıkta yukarıdaki yer seçilir).
-// Böyle bir yer yoksa kutu hiç çizilmez (seviye çizgisi yine görünür): hiçbir kutu seviyesinden çok uzağa itilip yanıltmaz. Dönüş: y'ye göre sıralı, y0 = gerçek seviye.
+// diğer kutulara en az gap piksel uzakta, kendi seviyesinden en çok maxD piksel kayık, [lo, hi] aralığında (eşit uzaklıkta yukarıdaki yer seçilir)
+// ve kutuların dikey SIRASI seviyelerin sırasıyla aynı kalır (daha yüksek fiyatın kutusu hiçbir zaman daha alçak fiyatın kutusunun altına düşmez).
+// Böyle bir yer yoksa kutu hiç çizilmez (seviye çizgisi yine görünür): hiçbir kutu seviyesinden çok uzağa itilip ya da sırası bozulup yanıltmaz. Dönüş: y'ye göre sıralı, y0 = gerçek seviye.
 function chtPlaceTags(items, gap, lo, hi, maxD) {
     const eps = 1e-9, placed = [];
     for (const t of items) {
@@ -6092,7 +6104,7 @@ function chtPlaceTags(items, gap, lo, hi, maxD) {
         let best = null;
         for (const p of cands) {
             if (p < lo - eps || p > hi + eps || Math.abs(p - y0) > maxD + eps) continue;
-            if (placed.some(q => Math.abs(p - q.y) < gap - eps)) continue;
+            if (placed.some(q => Math.abs(p - q.y) < gap - eps || (t.y < q.y0 - eps && p > q.y) || (t.y > q.y0 + eps && p < q.y))) continue;
             const d = Math.abs(p - y0), bd = best === null ? Infinity : Math.abs(best - y0);
             if (d < bd - eps || (Math.abs(d - bd) <= eps && p < best)) best = p;
         }
@@ -6141,8 +6153,20 @@ function chtPivotSegs(bars, live, mode, s0) {
     return out;
 }
 
+// Ortalama gerçek aralık (ATR): son `period` kapanmış mumun gerçek aralıklarının ortalaması; gerçek aralık = en büyüğü (tepe-dip, |tepe-önceki kapanış|, |dip-önceki kapanış|).
+// 2 mumdan azında 0 döner; mum sayısı azsa eldeki mumların ortalaması alınır. Fiyatın "bir mumda ne kadar oynadığı"nın ölçüsüdür.
+function chtAtr(bars, period = 14) {
+    const n = bars.t.length;
+    if (n < 2) return 0;
+    const m = Math.min(Math.max(1, Math.floor(period) || 14), n - 1);
+    let s = 0;
+    for (let i = n - m; i < n; i++) s += Math.max(bars.h[i] - bars.l[i], Math.abs(bars.h[i] - bars.c[i - 1]), Math.abs(bars.l[i] - bars.c[i - 1]));
+    return s / m;
+}
+
 // Destek / direnç: son mumlarda sol ve sağ 5 mumdan daha yüksek tepe (veya daha alçak dip) noktaları. Fiyatın üstündekiler direnç, altındakiler destek;
-// birbirine %1.5'ten yakın olanlar tek sayılır; her yönden en yakın maxEach tanesi alınır. Dönüş: [{ v, k, side:'R'|'S' }] (k: görünen aralıktaki mum sırası)
+// birbirine yakın olanlar tek sayılır ("yakın" = fiyatın %1.5'i ya da yarım ATR'nin büyüğü: oynak coinlerde iki çizgi üst üste binmesin); her yönden en yakın maxEach tanesi alınır.
+// Dönüş: [{ v, k, side:'R'|'S' }] (k: görünen aralıktaki mum sırası)
 function chtSwingLevels(bars, s0, price, maxEach = 2, L = 5, R = 5) {
     const n = bars.t.length, cand = [];
     for (let i = Math.max(s0, L); i <= n - 1 - R; i++) {
@@ -6152,13 +6176,14 @@ function chtSwingLevels(bars, s0, price, maxEach = 2, L = 5, R = 5) {
         if (isH) cand.push({ v: bars.h[i], k: i - s0 });
         if (isL) cand.push({ v: bars.l[i], k: i - s0 });
     }
+    const atr = chtAtr(bars, 14), tol = Math.max(price > 0 ? 0.015 * price : 0, 0.5 * (Number.isFinite(atr) ? atr : 0));
     const out = [];
     for (const side of ['R', 'S']) {
         const pool = cand.filter(c => (side === 'R' ? c.v > price : c.v < price)).sort((a, b) => Math.abs(a.v - price) - Math.abs(b.v - price) || b.k - a.k);
         const kept = [];
         for (const c of pool) {
             if (kept.length >= maxEach) break;
-            if (kept.some(q => Math.abs(q.v - c.v) / price < 0.015)) continue;
+            if (kept.some(q => Math.abs(q.v - c.v) < tol)) continue;
             kept.push(c);
         }
         for (const c of kept) out.push({ v: c.v, k: c.k, side });
@@ -6237,14 +6262,14 @@ function chtRenderChart(o) {
     }
     if (det) { axTags.push({ y: yOf(hiV), text: fmt(hiV), col: C.dn, id: 'hi', lab: 'Yüksek' }); axTags.push({ y: yOf(loV), text: fmt(loV), col: C.up, id: 'lo', lab: 'Düşük' }); }
     for (const q of levels) axTags.push({ y: yOf(q.v), text: fmt(q.v), col: q.side === 'R' ? C.dn : C.up, id: 'lv' });
-    // önem sırası: son fiyat, SuperTrend, Yüksek/Düşük, EMA 200, zarf, destek/direnç (son fiyata yakın olanlar önce). Kutular seviyesinden en çok 30 piksel kayar (bir kutu boyu); yer yoksa çizilmez.
-    const AXPRI = { last: 0, st: 1, hi: 2, lo: 2, ema: 3, envH: 4, envL: 4, lv: 5 };
+    // önem sırası: son fiyat, SuperTrend, Yüksek/Düşük, EMA 200, destek/direnç (son fiyata yakın olanlar önce), zarf. Kutular seviyesinden en çok 30 piksel kayar (bir kutu boyu), sıraları seviyelerin sırasını bozmaz; yer yoksa çizilmez.
+    const AXPRI = { last: 0, st: 1, hi: 2, lo: 2, ema: 3, lv: 4, envH: 5, envL: 5 };
     const axSorted = axTags.filter(t => t.y >= mTop && t.y <= mBot).map((t, i) => ({ t, i }))
         .sort((p, q) => AXPRI[p.t.id] - AXPRI[q.t.id] || (p.t.id === 'lv' ? Math.abs(p.t.y - yLast) - Math.abs(q.t.y - yLast) : 0) || p.i - q.i).map(x => x.t);
-    const axPlaced = chtPlaceTags(axSorted, 26, mTop + 12, mBot - 12, 30);          // kutular 24 piksel yüksekliğinde, aralarında 2 piksel boşluk
+    const axPlaced = chtPlaceTags(axSorted, 26, mTop + 4, mBot - 4, 30);            // kutular 24 piksel yüksekliğinde, aralarında 2 piksel boşluk; en alttaki / en üstteki kutu panel çizgisini en çok 8 piksel aşabilir
 
     const dbg = o.dbg || null;
-    if (dbg) Object.assign(dbg, { lo, hi, mTop, mBot, px0, px1, slotW, s0, show, total, hiV, loV, axis: axPlaced.map(t => ({ id: t.id, y: t.y, y0: t.y0 })), signal: [] });
+    if (dbg) Object.assign(dbg, { lo, hi, mTop, mBot, sTop, sBot, px0, px1, slotW, s0, show, total, hiV, loV, axis: axPlaced.map(t => ({ id: t.id, y: t.y, y0: t.y0 })), signal: [], levelLabels: [] });
 
     // --- ızgara ve sağ eksen (ana panel) ---
     const tk = chtTicks(lo, hi, 9);
@@ -6417,19 +6442,32 @@ function chtRenderChart(o) {
         for (const tg of tags) {
             const text = tg.d > 0 ? 'AL' : 'SAT';
             const w = chtTextWidth(text, 'b18') + 20, h = 28, cx = cxOf(tg.k);
-            let ty0 = tg.d > 0 ? tg.y + 11 : tg.y - 11 - h;
-            if (ty0 < mTop + 4) ty0 = mTop + 4;
-            if (ty0 + h > mBot - 4) ty0 = mBot - 4 - h;
             let rx0 = cx - w / 2;
             if (rx0 < px0 + 2) rx0 = px0 + 2;
             if (rx0 + w > px1 - 2) rx0 = px1 - 2 - w;
             const rx1 = rx0 + w, pcx = Math.min(Math.max(cx, rx0 + 9), rx1 - 9);
+            // etiket, altında / üstünde kalan mumların fitillerini kapatmasın: dönüş mumunun ve etiketin yatayda üstüne gelen komşu mumların en uç noktasının 11 piksel ötesine konur
+            let clear = tg.y;
+            for (let j = 0; j < total; j++) {
+                const xj = cxOf(j);
+                if (xj + bw / 2 < rx0 || xj - bw / 2 > rx1) continue;
+                const bj = item(j), yj = tg.d > 0 ? yOf(bj.l) : yOf(bj.h);
+                clear = tg.d > 0 ? Math.max(clear, yj) : Math.min(clear, yj);
+            }
+            let ty0 = tg.d > 0 ? clear + 11 : clear - 11 - h;
+            if (ty0 < mTop + 4) ty0 = mTop + 4;
+            if (ty0 + h > mBot - 4) ty0 = mBot - 4 - h;
             if (placed.some(q => rx0 < q.x1 + 4 && rx1 > q.x0 - 4 && ty0 < q.y1 + 4 && ty0 + h > q.y0 - 4)) continue;
             placed.push({ x0: rx0, x1: rx1, y0: ty0, y1: ty0 + h });
-            if (dbg) dbg.signal.push({ k: tg.k, d: tg.d, x0: rx0, x1: rx1, y0: ty0, y1: ty0 + h, cx });
+            if (dbg) dbg.signal.push({ k: tg.k, d: tg.d, x0: rx0, x1: rx1, y0: ty0, y1: ty0 + h, cx, anchor: tg.y, clear });
             const col = runColOf(tg.d);
-            if (tg.d > 0) chtPoly(cv, [[pcx - 6, ty0 + 0.5], [pcx + 6, ty0 + 0.5], [cx, ty0 - 7]], col, 1);
-            else chtPoly(cv, [[pcx - 6, ty0 + h - 0.5], [pcx + 6, ty0 + h - 0.5], [cx, ty0 + h + 7]], col, 1);
+            if (tg.d > 0) {
+                chtPoly(cv, [[pcx - 6, ty0 + 0.5], [pcx + 6, ty0 + 0.5], [cx, ty0 - 7]], col, 1);
+                if (ty0 - 7 > tg.y + 4) { const wxS = Math.round(cx - wickW / 2); chtRect(cv, wxS, tg.y + 3, wxS + wickW, ty0 - 6, col, 1); }     // komşu mumlar yüzünden etiket uzaktaysa dönüş mumuna, mumun fitiliyle aynı kalınlıkta çizgiyle bağlanır
+            } else {
+                chtPoly(cv, [[pcx - 6, ty0 + h - 0.5], [pcx + 6, ty0 + h - 0.5], [cx, ty0 + h + 7]], col, 1);
+                if (ty0 + h + 7 < tg.y - 4) { const wxS = Math.round(cx - wickW / 2); chtRect(cv, wxS, ty0 + h + 6, wxS + wickW, tg.y - 3, col, 1); }
+            }
             chtRRect(cv, rx0, ty0, rx1, ty0 + h, 7, col, 1);
             chtText(cv, text, (rx0 + rx1) / 2, ty0 + 20, 'b18', C.dark, 'c');
         }
@@ -6443,16 +6481,44 @@ function chtRenderChart(o) {
         chtText(cv, lb.text, lb.x, lb.y - 6, 'r15', C.piv, lb.al === 'l' ? 'l' : 'r');
     }
 
+    // SuperTrend çizgisi fiyat aralığının dışındaysa köşede küçük bir bilgi oku yazılır (aşağıda çizilir)
+    let stArrow = null;
+    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) {
+        const yl = yOf(st.line[iLast]);
+        if (yl < mTop || yl > mBot) { const up = yl < mTop; stArrow = { text: (up ? '▲ ' : '▼ ') + 'çizgi ' + fmt(st.line[iLast]), y: up ? mTop + 24 : mBot - 12, col: runColOf(st.dir[iLast]) }; }
+    }
+    if (dbg) dbg.stArrow = stArrow ? { text: stArrow.text, x0: px1 - 10 - chtTextWidth(stArrow.text, 'b18') - 2, x1: px1 - 8, y0: stArrow.y - 18, y1: stArrow.y + 6 } : null;
+    // destek / direnç değeri: sağ eksende kutuya yer çıkmadıysa değer çizginin sağ ucuna, çizginin hemen üstüne (olmazsa altına) yazılır; arkası koyulur.
+    // Başka bir değerin, "Yüksek" / "Düşük" etiketinin, köşedeki SuperTrend okunun, kapanmamış mumun veya panel kenarının üstüne ya da son fiyat çizgisinin üzerine gelecekse o yere yazılmaz.
+    {
+        const used = [], lb0 = live ? item(total - 1) : null, lx = cxOf(total - 1);
+        for (const t of axPlaced) if (t.lab) { const lw = chtTextWidth(t.lab, 'r15') + 14; used.push({ x0: px1 - 5 - lw, x1: px1 - 5, y0: t.y - 11, y1: t.y + 11 }); }
+        if (stArrow) used.push({ x0: px1 - 10 - chtTextWidth(stArrow.text, 'b18') - 2, x1: px1 - 8, y0: stArrow.y - 18, y1: stArrow.y + 6 });                // köşedeki SuperTrend oku
+        const liveBox = lb0 ? { x0: lx - bw / 2 - 1, x1: lx + bw / 2 + 1, y0: yOf(lb0.h) - 2, y1: yOf(lb0.l) + 2 } : null;
+        const order = levels.slice().sort((p, q) => Math.abs(p.v - lastB.c) - Math.abs(q.v - lastB.c));
+        for (const q of order) {
+            const y = Math.round(yOf(q.v));
+            if (axPlaced.some(t => t.id === 'lv' && Math.abs(t.y0 - yOf(q.v)) < 0.5)) continue;       // kutusu eksende varsa tekrar yazılmaz
+            const text = fmt(q.v), w = chtTextWidth(text, 'r15'), xr = px1 - 5;
+            for (const dy of [-19, 3]) {
+                const b = { x0: xr - w - 4, x1: xr + 4, y0: y + dy, y1: y + dy + 16 };
+                if (b.y0 < mTop + 2 || b.y1 > mBot - 2) continue;
+                if (yLast >= b.y0 - 1 && yLast <= b.y1 + 1) continue;                                   // son fiyat çizgisi yazının içinden geçmesin
+                if (used.some(u => b.x0 < u.x1 && b.x1 > u.x0 && b.y0 < u.y1 && b.y1 > u.y0)) continue;
+                if (liveBox && b.x0 < liveBox.x1 && b.x1 > liveBox.x0 && b.y0 < liveBox.y1 && b.y1 > liveBox.y0) continue;
+                used.push(b);
+                chtRect(cv, b.x0, b.y0, b.x1, b.y1, C.bg, 0.85);
+                chtText(cv, text, xr, b.y0 + 13, 'r15', q.side === 'R' ? C.dn : C.up, 'r');
+                if (dbg) dbg.levelLabels.push({ v: q.v, side: q.side, text, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, y });
+                break;
+            }
+        }
+    }
+
     // --- son fiyat çizgisi ---
     chtDashH(cv, yLast, cxOf(total - 1) + 4, px1, 4, 4, 1.2, lastCol, 0.8);
     // fiyat aralığı dışında kalan şerit için küçük bilgi oku
-    if (st && Number.isFinite(st.line[iLast]) && st.dir[iLast]) {
-        const yl = yOf(st.line[iLast]);
-        if (yl < mTop || yl > mBot) {
-            const up = yl < mTop;
-            chtText(cv, (up ? '▲ ' : '▼ ') + 'çizgi ' + fmt(st.line[iLast]), px1 - 10, up ? mTop + 24 : mBot - 12, 'b18', runColOf(st.dir[iLast]), 'r');
-        }
-    }
+    if (stArrow) chtText(cv, stArrow.text, px1 - 10, stArrow.y, 'b18', stArrow.col, 'r');
     if (o.note) chtText(cv, o.note, px0 + 12, mBot - 12, 'r18', C.dim, 'l');
     cv.clip = null;
 
@@ -6485,6 +6551,7 @@ function chtRenderChart(o) {
         const kv = sk ? sk[n - 1] : NaN, dv = sd ? sd[n - 1] : NaN;
         const sTags = (Number.isFinite(kv) && Number.isFinite(dv))
             ? chtSpread([{ y: sy(kv), text: kv.toFixed(1), col: C.k }, { y: sy(dv), text: dv.toFixed(1), col: C.d }], 28, sTop + 14, sBot - 14) : [];
+        if (dbg) dbg.stochTags = sTags.map(t => ({ text: t.text, y: t.y, y0: t.y0, col: t.col }));
         for (const v of [80, 50, 20]) if (!sTags.some(t => Math.abs(t.y - sy(v)) < 20)) chtText(cv, String(v), px1 + 12, sy(v) + 6, 'r18', C.dim, 'l');
         let has = false;
         if (sk && sd) {
